@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QSpinBox,
     QStackedWidget,
     QTableWidget,
@@ -50,10 +51,18 @@ class BatchPanel(PanelBase):
         self._worker = None
         self._target_folder: Path | None = None
 
-        lay = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()                 # 低い画面でも、部品がつぶれずウィンドウも小さくできるように
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        outer.addWidget(scroll)
+        body = QWidget()
+        scroll.setWidget(body)
+        lay = QVBoxLayout(body)
 
         intro = QLabel(
-            "現在開いているPDFとは関係なく、指定したフォルダの中身をまとめて処理します。"
+            "現在開いている PDF とは関係なく、指定したフォルダの中身をまとめて処理します。"
         )
         intro.setWordWrap(True)
         intro.setStyleSheet("color: #666;")
@@ -111,7 +120,9 @@ class BatchPanel(PanelBase):
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["ファイル名", "元サイズ", "後サイズ", "結果"])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
+        self.table.setMinimumHeight(180)
         lay.addWidget(self.table, 1)
 
         self.open_folder_btn = QPushButton("フォルダを開く")
@@ -293,6 +304,9 @@ class BatchPanel(PanelBase):
                 format_size(item.output_size) if item.output_size is not None else "-"
             ))
             self.table.setItem(row, 3, QTableWidgetItem("OK" if item.ok else item.message))
+            for col in (0, 3):                    # 列からはみ出した文は、マウスを乗せると全部読める
+                cell = self.table.item(row, col)
+                cell.setToolTip(cell.text())
 
     def _set_running_ui(self, running: bool) -> None:
         """実行中は設定を変えても反映されない（開始時の値で走る）ので、触れないようにする。"""

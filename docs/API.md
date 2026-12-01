@@ -767,3 +767,21 @@ FinishPanel の「書き込みを含める」が `ink_marks()` を読んで保�
   起点は Shift+クリックでは動かない。`add` は Ctrl 併用か画像書き出しタブのとき（いまの選択に足す）。
   ページの並びが変わったら（`modelReset` / 挿入・削除・移動）起点は無効になり、現在のページにフォールバックする。
 
+## 総点検で直した点（v0.4.5。2026-12-01）
+
+- `core/redact.scrub(path)`: 墨消しを含む出力の後始末。ページ一覧に無いページ（リンクや注釈の参照で引きずられたもの）を空にし、
+  各ページ・フォーム・模様の素材一覧を、描画命令が使うものだけに刈り込む。`_atomic_write(..., redacted=True)` が呼び、
+  失敗したら `PdfError` で保存を中止する（`write_pages` / `impose_pages`）。
+- `core/pageops._open_reader`: 暗号化 PDF は pikepdf で解いてから pypdf に渡す（AES-256 まで）。
+  権限パスワードだけの PDF（開くパスワード無し）は、理由を書いた `PdfError`。
+- `PdfDocument.render_page`: 画素数が `MAX_RENDER_PIXELS` を超えるときは `PdfError`。
+- `core/stamp.stamp_scale(stamp, text)`: 大きすぎる透かしは解像度を下げる（`MAX_STAMP_PIXELS`）。
+- `core/images`: 16 ビット・浮動小数の濃淡画像は 8 ビットに縮めて取り込む。
+- `parse_page_spec`: 全角の数字・記号と「～〜ー−」を受ける。
+- `MainWindow._confirm(title, text, ok_label)`: 「ok_label」「戻る」の確認。Yes/No は使わない。
+- ビューア中は選択が見ているページになる。画像書き出しタブのチェックは `_checks_before_viewer` に覚えて、戻るときに付け直す。
+- `FinishPanel`: 保存した書き込みと現在の書き込みが一致するときだけ保存済みにする（`_saved_inks`）。
+- `CompressPanel.note`: ページを編集した文書では、圧縮するのは元のファイルだと表示する。
+- `theme.apply_theme`: 配色はライトに固定。表・一覧・メニュー・確認ダイアログの書体は QSS で指定する。
+- 右の機能パネルの最小幅は 400。バッチ画面もスクロールする。
+

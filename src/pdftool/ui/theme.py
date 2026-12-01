@@ -41,6 +41,9 @@ QSS_TEMPLATE = f"""
 QMainWindow, QDialog {{ background: #f3f4f6; }}
 QWidget {{ color: #1f2937; font-size: 13px; }}
 QLabel {{ background: transparent; }}
+/* 表・一覧・メニュー・確認ダイアログは、Windows が部品の種類ごとに別の書体を割り当てる
+   （環境によっては等幅の書体になる）ので、この種類だけ書体を指定して揃える */
+QAbstractItemView, QHeaderView, QMenu, QMessageBox, QMessageBox QLabel, QToolTip {{ font-family: "Yu Gothic UI"; }}
 
 QToolBar {{
     background: #ffffff; border: none; border-bottom: 1px solid #e5e7eb;
@@ -117,10 +120,12 @@ QCheckBox::indicator, QRadioButton::indicator {{
     width: 16px; height: 16px; border: 2px solid #9ca3af; background: #ffffff;
 }}
 QCheckBox::indicator {{ border-radius: 5px; }}
-QRadioButton::indicator {{ border-radius: 9px; }}
+QRadioButton::indicator {{ border-radius: 10px; }}
 QCheckBox::indicator:hover, QRadioButton::indicator:hover {{ border-color: {ACCENT}; }}
 QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
-QRadioButton::indicator:checked {{ background: #ffffff; border: 5px solid {ACCENT}; }}
+QRadioButton::indicator:checked {{
+    width: 10px; height: 10px; background: #ffffff; border: 5px solid {ACCENT};
+}}
 QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{ border-color: #d1d5db; background: #f3f4f6; }}
 
 QSlider::groove:horizontal {{ height: 6px; background: #e5e7eb; border-radius: 3px; }}
@@ -164,6 +169,9 @@ QToolTip {{
 
 def apply_theme(app: QApplication) -> None:
     app.setStyle("Fusion")
+    # 配色は明るい色で作ってある。Windows がダークモードだと、地が黒くなって濃い文字が読めなくなるので固定する
+    if hasattr(app.styleHints(), "setColorScheme"):
+        app.styleHints().setColorScheme(Qt.ColorScheme.Light)
     font = app.font()
     # 書体はアプリのフォントで決める（スタイルシートの「* { font-family }」は全部品で書体を探し直すので、
     # 起動が 0.1〜0.2 秒遅くなる）。Yu Gothic UI は Windows 10 以降に必ずある

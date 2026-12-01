@@ -159,7 +159,7 @@ def impose_pages(
         if cancel is not None and cancel():
             raise WriteCancelled()
 
-    _atomic_write(out, dest)
+    _atomic_write(out, dest, redacted=bool(redactions))
     return dest
 
 

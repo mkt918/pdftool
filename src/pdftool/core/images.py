@@ -30,6 +30,12 @@ def is_image(path: Path | str) -> bool:
 
 def _frame_to_pdf_bytes(frame: Image.Image) -> bytes:
     frame = ImageOps.exif_transpose(frame)
+    if frame.mode.startswith("I") or frame.mode == "F":
+        # 16 ビットなどの濃淡画像は、そのまま変換すると 255 で頭打ちになって真っ白になる。8 ビットに縮める
+        gray = frame.convert("I")
+        if gray.getextrema()[1] > 255:
+            gray = gray.point(lambda v: v * (1 / 256))
+        frame = gray.convert("L")
     if frame.mode not in ("RGB", "L"):
         # 透過は白背景に合成（PDF にアルファは持ち込まない）
         rgba = frame.convert("RGBA")

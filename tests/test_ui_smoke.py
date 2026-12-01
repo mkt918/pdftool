@@ -122,19 +122,13 @@ def test_close_with_running_worker_prompts_and_cancels(win: MainWindow, monkeypa
     assert wait_until(lambda: started, timeout=3)
 
     from PySide6.QtGui import QCloseEvent
-    from PySide6.QtWidgets import QMessageBox
 
     asked = []
-
-    def fake_question(*a, **k):
-        asked.append(True)
-        return QMessageBox.StandardButton.Yes
-
-    monkeypatch.setattr(QMessageBox, "question", fake_question)
+    monkeypatch.setattr(win, "_confirm", lambda *a: asked.append(a[-1]) or True)
 
     ev = QCloseEvent()
     win.closeEvent(ev)
-    assert asked  # 確認ダイアログが出た
+    assert asked == ["中断して終了"]  # 確認ダイアログが出た
     assert ev.isAccepted()
     assert wait_until(lambda: cancelled, timeout=3)
 

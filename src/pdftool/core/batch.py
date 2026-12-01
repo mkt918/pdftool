@@ -168,7 +168,7 @@ def _main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="フォルダ内の PDF を一括処理する")
     ap.add_argument("folder", type=Path)
     ap.add_argument("--recursive", action="store_true", help="サブフォルダも対象にする")
-    ap.add_argument("--out", type=Path, default=None, help="出力先（既定: 各PDFと同じ場所）")
+    ap.add_argument("--out", type=Path, default=None, help="出力先（既定: 各 PDF と同じ場所）")
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--compress", action="store_true")
     mode.add_argument("--export", action="store_true")

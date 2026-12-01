@@ -34,6 +34,7 @@ from pdftool.core.compress import (
     format_size,
 )
 from pdftool.ui.panels.base import PanelBase
+from pdftool.utils.tempfiles import origin_of
 
 if TYPE_CHECKING:
     from pdftool.ui.main_window import MainWindow
@@ -53,6 +54,13 @@ class CompressPanel(PanelBase):
         self.warning.setWordWrap(True)
         self.warning.setStyleSheet("color:#b00;")
         lay.addWidget(self.warning)
+        self.note = QLabel()                    # 編集した文書では、圧縮の対象が画面の並びと違うことを知らせる
+        self.note.setWordWrap(True)
+        self.note.setStyleSheet("color: #92400e; background: #fef3c7; border-radius: 6px; padding: 6px 8px;")
+        self.note.setVisible(False)
+        lay.addWidget(self.note)
+        self._seen_list = None
+        self._opened_pages: tuple = ()
 
         mode_box = QGroupBox("方式")
         mode_lay = QVBoxLayout(mode_box)
@@ -133,6 +141,19 @@ class CompressPanel(PanelBase):
 
     def on_document_changed(self) -> None:
         self._update_gs_state()
+        self._update_note()
+
+    def _update_note(self) -> None:
+        pl = self.window_.page_list
+        if pl is not self._seen_list:                 # 開いた直後の並び（= 元のファイルのまま）を覚える
+            self._seen_list = pl
+            self._opened_pages = pl.pages if pl else ()
+        edited = bool(pl) and pl.pages != self._opened_pages
+        if edited:
+            name = origin_of(pl[0].source_path).name
+            self.note.setText(f"圧縮するのは「{name}」の元のファイルです。結合・回転・削除・並べ替えなどの編集は含まれません。"
+                              "含めるには、先に「保存」して、保存したファイルを開いてから圧縮してください。")
+        self.note.setVisible(edited)
 
     def _update_run_enabled(self) -> None:
         has_doc = self.window_.current_source() is not None
@@ -198,6 +219,8 @@ class CompressPanel(PanelBase):
             f"（{result.ratio:.0%}）/ {result.params.describe()} / {result.trials} 試行\n"
             f"出力: {result.output_path.name}"
         )
+        if result.output_size >= result.original_size:
+            msg += "\n※ 元のファイルより小さくなりませんでした。元のファイルをそのまま使ってください"
         if result.target_size is not None and not result.achieved:
             msg += "\n※ 目標サイズには届きませんでした（達成できた最小サイズです）"
         self.status_label.setText(msg)

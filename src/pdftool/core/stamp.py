@@ -14,6 +14,7 @@ GUI 非依存。PySide6 を import しないこと。
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +31,7 @@ from pypdf.generic import (
 from pdftool.core.document import PdfError
 
 PX_PER_PT = 4.0
+MAX_STAMP_PIXELS = 24_000_000     # 長い文字・大きい文字の透かしは、この大きさに収まるよう解像度を下げる
 
 POSITIONS = (
     "top-left", "top-center", "top-right",
@@ -112,16 +114,30 @@ def _find_font_file() -> Path:
     )
 
 
-def render_stamp_image(stamp: TextStamp, text: str) -> Image.Image:
-    """スタンプを透明背景の RGBA 画像に描く（画像の 1px = 1/PX_PER_PT pt）。"""
-    font = ImageFont.truetype(str(_find_font_file()), max(1, round(stamp.size_pt * PX_PER_PT)))
+def stamp_scale(stamp: TextStamp, text: str) -> float:
+    """このスタンプを描く解像度（1pt あたりの px）。ふつうは PX_PER_PT、大きくなりすぎるときだけ下げる。"""
+    font = ImageFont.truetype(str(_find_font_file()), max(1, round(stamp.size_pt)))
+    probe = ImageDraw.Draw(Image.new("L", (1, 1)))
+    lines = text.split("\n")
+    w = max(probe.textbbox((0, 0), ln or " ", font=font)[2] for ln in lines) + stamp.size_pt
+    h = stamp.size_pt * 1.6 * len(lines) + stamp.size_pt
+    a = math.radians(stamp.angle)
+    rw = abs(w * math.cos(a)) + abs(h * math.sin(a))        # 回転すると外接する四角が広がる
+    rh = abs(w * math.sin(a)) + abs(h * math.cos(a))
+    return min(PX_PER_PT, math.sqrt(MAX_STAMP_PIXELS / (rw * rh)))
+
+
+def render_stamp_image(stamp: TextStamp, text: str, px_per_pt: float | None = None) -> Image.Image:
+    """スタンプを透明背景の RGBA 画像に描く（画像の 1px = 1/px_per_pt pt。省略時は stamp_scale()）。"""
+    k_px = px_per_pt if px_per_pt is not None else stamp_scale(stamp, text)
+    font = ImageFont.truetype(str(_find_font_file()), max(1, round(stamp.size_pt * k_px)))
     lines = text.split("\n")
     probe = ImageDraw.Draw(Image.new("L", (1, 1)))
     boxes = [probe.textbbox((0, 0), ln or " ", font=font) for ln in lines]
-    line_h = max(b[3] for b in boxes) + round(stamp.size_pt * PX_PER_PT * 0.25)
+    line_h = max(b[3] for b in boxes) + round(stamp.size_pt * k_px * 0.25)
     text_w = max(b[2] for b in boxes)
-    pad = round(stamp.size_pt * PX_PER_PT * (0.45 if stamp.border else 0.15))
-    stroke = max(1, round(stamp.size_pt * PX_PER_PT * 0.03)) if stamp.bold else 0
+    pad = round(stamp.size_pt * k_px * (0.45 if stamp.border else 0.15))
+    stroke = max(1, round(stamp.size_pt * k_px * 0.03)) if stamp.bold else 0
     w = text_w + (pad + stroke) * 2
     h = line_h * len(lines) + (pad + stroke) * 2
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -131,7 +147,7 @@ def render_stamp_image(stamp: TextStamp, text: str) -> Image.Image:
         d.text((pad + stroke, pad + stroke + k * line_h), ln, font=font, fill=rgb + (255,),
                stroke_width=stroke, stroke_fill=rgb + (255,))
     if stamp.border:
-        bw = max(2, round(stamp.size_pt * PX_PER_PT * 0.08))
+        bw = max(2, round(stamp.size_pt * k_px * 0.08))
         d.rectangle((bw // 2, bw // 2, w - 1 - bw // 2, h - 1 - bw // 2), outline=rgb + (255,), width=bw)
     if stamp.angle % 360:
         img = img.rotate(stamp.angle, expand=True, resample=Image.Resampling.BICUBIC)
@@ -174,8 +190,9 @@ class StampPainter:
         key = (stamp, text)
         hit = self._cache.get(key)
         if hit is None:
-            img = render_stamp_image(stamp, text)
-            hit = self._cache[key] = (_image_xobject(self.writer, img), img.width, img.height)
+            scale = stamp_scale(stamp, text)
+            img = render_stamp_image(stamp, text, scale)
+            hit = self._cache[key] = (_image_xobject(self.writer, img), img.width / scale, img.height / scale)
         return hit
 
     def stamp_page(self, page: PageObject, stamps: list[TextStamp], index: int, total: int) -> None:
@@ -195,8 +212,7 @@ class StampPainter:
         xobjects = DictionaryObject()
         ops = []
         for k, (st, text) in enumerate(placed):
-            ref, wpx, hpx = self._image(st, text)
-            w, h = wpx / PX_PER_PT, hpx / PX_PER_PT
+            ref, w, h = self._image(st, text)
             m = st.margin_pt
             x = {"left": m, "center": (pw - w) / 2, "right": pw - w - m}[
                 "center" if st.position in ("center", "top-center", "bottom-center")

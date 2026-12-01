@@ -8,6 +8,10 @@ GUI 非依存。PySide6 を import しないこと。
 元の文字・画像・注釈はそのページから完全に無くなる（代わりにそのページは文字選択・検索ができなくなる）。
 墨消しの無いページは今まで通り元のまま書き出す。
 
+ただし、残すページと墨消ししたページが素材（画像・図形・模様など）の一覧を共有していたり、
+残すページのリンクが墨消し前のページを指していたりすると、中身がファイル内に残ってしまう。
+そのため保存の最後に scrub() で、どのページも使っていない素材と、ページ一覧に無いページを取り除く。
+
 範囲は「見た目のページ」に対する割合 (左, 上, 右, 下) で持つ（0〜1、左上が原点）。
 """
 
@@ -20,7 +24,7 @@ from PIL import Image, ImageDraw
 from pypdf import PageObject, PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, NumberObject
 
-from pdftool.core.document import PdfDocument
+from pdftool.core.document import PdfDocument, PdfError
 
 Rect = tuple[float, float, float, float]   # (左, 上, 右, 下) 見た目のページに対する割合
 
@@ -95,3 +99,122 @@ def add_image_page(writer: PdfWriter, img: Image.Image, dpi: float = REDACT_DPI)
     cs.set_data(f"q {w_pt:.3f} 0 0 {h_pt:.3f} 0 0 cm /PdfToolRedacted Do Q".encode("ascii"))
     page[NameObject("/Contents")] = writer._add_object(cs)
     return page
+
+
+# ---------------------------------------------------------------------------
+# 後始末: 墨消し前の中身がファイル内に残らないようにする
+# ---------------------------------------------------------------------------
+_RESOURCE_KINDS = ("/XObject", "/Font", "/Pattern", "/ExtGState", "/Shading", "/Properties")
+
+
+def _content_names(target) -> set[str]:
+    """ページ／フォーム／模様の描画命令に出てくる名前（素材を名指しするもの）。"""
+    import pikepdf
+
+    found: set[str] = set()
+
+    def walk(value) -> None:
+        if isinstance(value, pikepdf.Name):
+            found.add(str(value))
+        elif isinstance(value, pikepdf.Array):
+            for v in value:
+                walk(v)
+        elif isinstance(value, pikepdf.Dictionary):
+            for v in value.values():
+                walk(v)
+
+    for instruction in pikepdf.parse_content_stream(target):
+        for operand in getattr(instruction, "operands", ()):
+            walk(operand)
+    return found
+
+
+def _child_streams(kind: str, entry):
+    """素材が持つ描画命令（フォーム・模様・ソフトマスク・Type3 フォントの字形）。"""
+    import pikepdf
+
+    if kind == "/ExtGState":
+        mask = entry.get("/SMask") if isinstance(entry, pikepdf.Dictionary) else None
+        if isinstance(mask, pikepdf.Dictionary) and isinstance(mask.get("/G"), pikepdf.Stream):
+            yield mask.get("/G")
+    elif kind == "/Font":
+        glyphs = entry.get("/CharProcs") if isinstance(entry, pikepdf.Dictionary) else None
+        if glyphs is not None and "/Resources" not in entry:      # 自分の素材一覧を持たない Type3 はページの素材を使う
+            for _name, glyph in glyphs.items():
+                yield glyph
+    elif isinstance(entry, pikepdf.Stream):
+        if kind == "/Pattern" or (kind == "/XObject" and entry.get("/Subtype") == pikepdf.Name.Form):
+            yield entry
+
+
+def _used_resources(names: set[str], resources, done: set):
+    """resources のうち names（と、素材を引き継ぐ子の描画命令）が使うものだけを持つ、新しい辞書を返す。"""
+    import pikepdf
+
+    used = set(names)
+    grew = True
+    while grew:                       # 自分の素材一覧を持たない子は、親の素材を使う。その名前も「使用中」
+        grew = False
+        for kind in ("/XObject", "/Pattern", "/ExtGState", "/Font"):
+            table = resources.get(kind)
+            if table is None:
+                continue
+            for key, entry in table.items():
+                if key not in used:
+                    continue
+                for child in _child_streams(kind, entry):
+                    if "/Resources" not in child:
+                        more = _content_names(child) - used
+                        if more:
+                            used |= more
+                            grew = True
+    kept = pikepdf.Dictionary({k: v for k, v in resources.items()})
+    for kind in _RESOURCE_KINDS:
+        table = resources.get(kind)
+        if table is None:
+            continue
+        kept[kind] = pikepdf.Dictionary({k: v for k, v in table.items() if k in used})
+        for key, entry in kept[kind].items():
+            for child in _child_streams(kind, entry):
+                if "/Resources" in child and child.objgen not in done:
+                    done.add(child.objgen)
+                    child["/Resources"] = _used_resources(_content_names(child), child["/Resources"], done)
+    return kept
+
+
+def scrub(path: Path | str) -> None:
+    """墨消しした PDF（path）から、使われていない素材と、ページ一覧に無いページを取り除いて書き直す。
+
+    安全のため、途中で失敗したら例外にして、その出力は使わせない。
+    """
+    try:
+        import pikepdf
+
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            live = {page.obj.objgen for page in pdf.pages}
+            nodes = []
+            for obj in pdf.objects:
+                if not isinstance(obj, pikepdf.Dictionary):
+                    continue
+                kind = obj.get("/Type")
+                if kind == pikepdf.Name.Page and obj.objgen not in live:      # リンクなどに引きずられて残ったページ
+                    for key in [k for k in obj.keys() if k != "/Type"]:
+                        del obj[key]
+                elif kind == pikepdf.Name.Pages:
+                    nodes.append(obj)
+            done: set = set()
+            for page in pdf.pages:
+                node = page.obj
+                while node is not None and "/Resources" not in node:          # 親から引き継いだ素材一覧
+                    node = node.get("/Parent")
+                if node is None:
+                    continue
+                page.obj["/Resources"] = _used_resources(_content_names(page), node["/Resources"], done)
+            for obj in nodes:
+                if "/Resources" in obj:
+                    del obj["/Resources"]
+            pdf.save(path)
+    except Exception as e:  # noqa: BLE001 — 中身が残るかもしれない出力は作らない
+        raise PdfError(
+            f"墨消しした PDF の後処理に失敗したため、保存を中止しました（{type(e).__name__}）", Path(path)
+        ) from e

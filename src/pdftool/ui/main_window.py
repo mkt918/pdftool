@@ -97,6 +97,7 @@ class MainWindow(QMainWindow):
 
         # --- 機能タブ ---
         self.tabs = QTabWidget()
+        self.tabs.setMinimumWidth(400)       # これより狭いと、パネルの文字やボタンが右で切れる
         self.panels: list[PanelBase] = []
         for panel_cls in (ExportPanel, CompressPanel, PageOpsPanel, FinishPanel, BatchPanel):
             self._add_panel(panel_cls(self))
@@ -213,6 +214,7 @@ class MainWindow(QMainWindow):
         self.btn_update.clicked.connect(self._start_update)
         self._update_info: updater.UpdateInfo | None = None
         self._viewer_start: int | None = None     # ダブルクリックで開くときのページ（None なら選択の先頭）
+        self._checks_before_viewer: set | None = None   # ビューアを開く前の、画像書き出し用のチェック
         sb.addPermanentWidget(self.btn_update)
         sb.addPermanentWidget(self.lbl_gs)
         self.gs_recheck_btn = QPushButton("再検出")
@@ -253,10 +255,7 @@ class MainWindow(QMainWindow):
             return
         if self.has_unsaved() and not self._confirm_discard("更新する"):
             return
-        if QMessageBox.question(
-            self, "更新", f"v{info.version} をダウンロードして再起動します。よろしいですか？",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        ) != QMessageBox.StandardButton.Yes:
+        if not self._confirm("更新", f"v{info.version} をダウンロードして、アプリを再起動します。", "更新して再起動"):
             return
         exe = Path(sys.executable)
         self.btn_update.setEnabled(False)
@@ -495,12 +494,17 @@ class MainWindow(QMainWindow):
         except PdfError as e:
             self.show_error(e.message)
             return
+        except Exception as e:  # noqa: BLE001 — 保存先が書けない・使用中などは、理由を見せて作業を続けられるように
+            self.show_error("保存できませんでした。保存先のフォルダに書き込めるか、同じ名前のファイルを"
+                            f"他のアプリで開いていないか確認してください。\n\n{type(e).__name__}: {e}")
+            return
         self._on_document_changed()
         self.statusBar().showMessage(f"保存しました: {out.name}（{format_size(out.stat().st_size)}）", 8000)
 
     def has_unsaved(self) -> bool:
         """保存していないページ編集か、保存していない書き込み（ペン・蛍光ペン）がある。"""
-        return bool(self.page_list is not None and self.page_list.is_modified) or self.viewer.ink_dirty
+        ink = self.viewer.ink_dirty and self.viewer.ink_count() > 0     # 描いて全部戻したら、失うものは無い
+        return bool(self.page_list is not None and self.page_list.is_modified) or ink
 
     def _save_ink(self) -> None:
         """ビューアの「書き込みを保存…」: 仕上げタブを開き、書き込みを含める項目をオンにする。"""
@@ -510,6 +514,16 @@ class MainWindow(QMainWindow):
         self.act_side.setChecked(True)
         self.tabs.setCurrentWidget(panel)
         panel.ink_box.setChecked(True)
+
+    def _confirm(self, title: str, text: str, ok_label: str) -> bool:
+        """「ok_label」と「戻る」で尋ねる（Yes/No は、どちらが何をするか分かりにくい）。ok_label を押したら True。"""
+        box = QMessageBox(QMessageBox.Icon.Question, title, text, parent=self)
+        ok = box.addButton(ok_label, QMessageBox.ButtonRole.AcceptRole)
+        back = box.addButton("戻る", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(back)
+        box.setEscapeButton(back)
+        box.exec()
+        return box.clickedButton() is ok
 
     def _confirm_discard(self, action: str = "閉じる") -> bool:
         """保存していない変更を捨てて action（閉じる／開く／更新する）してよいか尋ねる。捨てるなら True。
@@ -603,6 +617,9 @@ class MainWindow(QMainWindow):
         self.size_combo.setEnabled(not on)
         if on:
             rows = self.view.selected_rows()
+            # ビューア中は選択が「見ているページ」になる（回転・削除がそのページに効くように）。
+            # 画像書き出しタブのチェックは覚えておき、一覧に戻るときに付け直す
+            self._checks_before_viewer = {self._page_key(pl[r]) for r in rows} if self.view.check_mode else None
             start = self._viewer_start if self._viewer_start is not None else (rows[0] if rows else 0)
             self.viewer.set_refs(list(pl.pages), start)
             self.left_stack.setCurrentWidget(self.viewer)
@@ -610,9 +627,17 @@ class MainWindow(QMainWindow):
         else:
             rows = self.view.selected_rows()
             self.left_stack.setCurrentWidget(self.view)
+            keys, self._checks_before_viewer = self._checks_before_viewer, None
+            if keys is not None and self.view.check_mode and pl:
+                self.view.select_rows([i for i, r in enumerate(pl.pages) if self._page_key(r) in keys])
             if rows:
                 self.view.scrollTo(self.model.index(rows[0]))
             self.view.setFocus()
+
+    @staticmethod
+    def _page_key(ref) -> tuple:
+        """同じページかどうか（ビューアで回転しても同じページとみなす）。"""
+        return ref.source_path, ref.source_index, ref.crop
 
     def _open_viewer_at(self, row: int) -> None:
         """サムネイルのダブルクリック: そのページからビューアで開く（Esc か「一覧に戻る」で戻る）。"""
@@ -733,12 +758,8 @@ class MainWindow(QMainWindow):
             e.ignore()
             return
         if self._workers:
-            r = QMessageBox.question(
-                self, "確認",
-                f"実行中の処理が {len(self._workers)} 件あります。中断して終了しますか？",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            )
-            if r != QMessageBox.StandardButton.Yes:
+            if not self._confirm("処理の実行中", f"実行中の処理が {len(self._workers)} 件あります。終了すると中断されます。",
+                                 "中断して終了"):
                 e.ignore()
                 return
             for w in list(self._workers):

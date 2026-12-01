@@ -14,7 +14,9 @@ GUI 非依存。PySide6 を import しないこと。
 
 from __future__ import annotations
 
+import io
 import re
+import unicodedata
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Iterable, Iterator, Sequence
@@ -25,7 +27,7 @@ from pypdf.generic import RectangleObject
 
 from pdftool.core.pdfpack import repack_in_place
 from pdftool.core.ink import Stroke, draw_strokes
-from pdftool.core.redact import Rect, add_image_page, render_redacted
+from pdftool.core.redact import Rect, add_image_page, render_redacted, scrub
 from pdftool.core.document import (
     Crop,
     PdfBrokenError,
@@ -101,7 +103,9 @@ def parse_page_spec(spec: str, page_count: int) -> list[int]:
     - 重複は除き、出現順は保つ（並べ替え指定には使わない）
     - 範囲外・書式不正は ValueError（日本語メッセージ）
     """
-    if not spec or not spec.strip():
+    # 日本語入力のままの全角数字・「～」「〜」「ー」「－」も、半角のハイフンとして受ける
+    spec = re.sub("[‐‑‒–—―−~〜ー]", "-", unicodedata.normalize("NFKC", spec or ""))
+    if not spec.strip():
         raise ValueError("ページ範囲が空です")
     result: list[int] = []
     seen: set[int] = set()
@@ -354,15 +358,52 @@ class PageList:
 def _open_reader(path: Path, passwords: dict[Path, str]) -> PdfReader:
     try:
         reader = PdfReader(str(path))
+        encrypted = reader.is_encrypted
     except FileNotFoundError as e:
         raise PdfError(f"ファイルが見つかりません: {path}", path) from e
     except Exception as e:  # pypdf の例外は種類が多いのでまとめる
-        raise PdfBrokenError(f"PDF として読み取れません: {path.name}", path) from e
-    if reader.is_encrypted:
-        pw = passwords.get(path)
-        if pw is None or not reader.decrypt(pw):
-            raise PdfEncryptedError(f"パスワード付きの PDF です: {path.name}", path)
+        if not _is_encrypted(path):            # AES-256 などは pypdf 単体では開けずに例外になる
+            raise PdfBrokenError(f"PDF として読み取れません: {path.name}", path) from e
+        encrypted = True
+    if encrypted:
+        return _decrypted_reader(path, passwords.get(path))
     return reader
+
+
+def _is_encrypted(path: Path) -> bool:
+    import pikepdf
+
+    try:
+        with pikepdf.open(path) as pdf:
+            return pdf.is_encrypted
+    except pikepdf.PasswordError:
+        return True
+    except Exception:  # noqa: BLE001 — 開けないものは壊れている扱い
+        return False
+
+
+def _decrypted_reader(path: Path, password: str | None) -> PdfReader:
+    """暗号化された PDF を pikepdf（qpdf。AES-256 まで対応）で解いて、pypdf で読めるようにする。"""
+    import pikepdf
+
+    if password is None:
+        try:
+            with pikepdf.open(path):
+                pass
+        except pikepdf.PasswordError as e:
+            raise PdfEncryptedError(f"パスワード付きの PDF です: {path.name}", path) from e
+        # 開くパスワードは無いが、編集が制限されている PDF（権限パスワードのみ）
+        raise PdfError(
+            f"{path.name} は編集が制限されている PDF（権限パスワード付き）のため、保存・結合・分割・仕上げはできません。"
+            "画像書き出しは使えます。", path)
+    buf = io.BytesIO()
+    try:
+        with pikepdf.open(path, password=password) as pdf:
+            pdf.save(buf, encryption=False)
+    except pikepdf.PasswordError as e:
+        raise PdfEncryptedError(f"パスワード付きの PDF です: {path.name}", path) from e
+    buf.seek(0)
+    return PdfReader(buf)
 
 
 def normalize_to_visible_box(page) -> None:
@@ -475,11 +516,13 @@ def prepare_pages(
         yield added
 
 
-def _atomic_write(writer: PdfWriter, dest: Path) -> None:
+def _atomic_write(writer: PdfWriter, dest: Path, redacted: bool = False) -> None:
     tmp = dest.with_name(dest.name + ".part")
     try:
         with open(tmp, "wb") as f:
             writer.write(f)
+        if redacted:
+            scrub(tmp)             # 墨消し前の中身をファイル内に残さない（失敗したら保存しない）
         repack_in_place(tmp)       # pypdf はオブジェクトストリームを展開して書くので、詰め直して膨らみを戻す
         tmp.replace(dest)
     finally:
@@ -525,7 +568,7 @@ def write_pages(
     for _ in prepare_pages(pages, writer, passwords, stamps=stamps, redactions=redactions, inks=inks,
                            progress=progress, cancel=cancel):
         pass
-    _atomic_write(writer, dest)
+    _atomic_write(writer, dest, redacted=bool(redactions))
     return dest
 
 

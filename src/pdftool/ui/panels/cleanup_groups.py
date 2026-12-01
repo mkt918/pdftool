@@ -133,7 +133,7 @@ class BlankPageGroup(_ScanGroup):
         self.find_btn = QPushButton("白紙ページを探して選択")
         self.find_btn.clicked.connect(self._find)
         btns.addWidget(self.find_btn)
-        self.cancel_btn = QPushButton("中止")
+        self.cancel_btn = QPushButton("キャンセル")
         self.cancel_btn.setEnabled(False)
         self.cancel_btn.clicked.connect(self._cancel)
         btns.addWidget(self.cancel_btn)
@@ -186,7 +186,7 @@ class TrimGroup(_ScanGroup):
         super().__init__("余白トリミング", window, parent)
         lay = QVBoxLayout(self)
         hint = QLabel(
-            "余白を切り取ります。元のPDFは変わりません。保存・画像書き出し・仕上げに反映されます。"
+            "余白を切り取ります。元の PDF は変わりません。保存・画像書き出し・仕上げに反映されます。"
         )
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #666;")
@@ -236,7 +236,7 @@ class TrimGroup(_ScanGroup):
         self.reset_btn.setToolTip("対象ページのトリミングを元に戻す")
         self.reset_btn.clicked.connect(self._reset)
         btns.addWidget(self.reset_btn)
-        self.cancel_btn = QPushButton("中止")
+        self.cancel_btn = QPushButton("キャンセル")
         self.cancel_btn.setEnabled(False)
         self.cancel_btn.clicked.connect(self._cancel)
         btns.addWidget(self.cancel_btn)

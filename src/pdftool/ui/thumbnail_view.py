@@ -411,6 +411,7 @@ class ThumbnailView(QListView):
         self._toggle_off_on_release = False
         self._anchor = -1                    # Shift+クリックの起点（最後にクリックして選んだページ）
         self._swallow_release = False        # 自前で処理した押下の「離す」を Qt に渡さない
+        self._before_press: tuple[int, list[int]] | None = None   # (押した行, 押す前の選択)
         self.setViewMode(QListView.ViewMode.IconMode)
         self.setResizeMode(QListView.ResizeMode.Adjust)
         self.setMovement(QListView.Movement.Static)   # 位置は自前の dropEvent で決める
@@ -629,6 +630,7 @@ class ThumbnailView(QListView):
                 self._press_pos = e.position().toPoint()
                 self._press_row = idx.row()
                 plain = not (mods & Qt.KeyboardModifier.ControlModifier)
+                self._before_press = (idx.row(), self.selected_rows())
                 if self._check_mode and plain:
                     if idx.row() in self.selected_rows():
                         self._toggle_off_on_release = True      # 動かさずに離したら外す
@@ -667,6 +669,8 @@ class ThumbnailView(QListView):
                 self._toggle_off_on_release = False
                 self._swallow_release = True
                 e.accept()
+                if self._check_mode and self._before_press and self._before_press[0] == idx.row():
+                    self.select_rows(self._before_press[1])     # 1 回目のクリックで変わったチェックを戻す
                 self.page_activated.emit(idx.row())
                 return
             self.mousePressEvent(e)            # Shift/Ctrl つきの素早い 2 回目や、ページの外は、ふつうの押下として扱う

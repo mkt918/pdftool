@@ -17,6 +17,8 @@ from pathlib import Path
 import pypdfium2 as pdfium
 from PIL import Image
 
+MAX_RENDER_PIXELS = 200_000_000     # これを超える大きさの画像は作れない（メモリ不足・描画の失敗になる）
+
 # pdfium 呼び出しを直列化するロック（プロセス内で共通）
 _PDFIUM_LOCK = threading.RLock()
 
@@ -195,6 +197,11 @@ class PdfDocument:
         with _PDFIUM_LOCK:
             page = self._doc[index]
             try:
+                w, h = page.get_size()
+                if w * h * scale * scale > MAX_RENDER_PIXELS:
+                    raise PdfError(
+                        f"{index + 1} ページ目が大きすぎて、この解像度では画像にできません。解像度(dpi)を下げてください",
+                        self.path)
                 bitmap = page.render(scale=scale, rotation=rotation % 360)
                 try:
                     img = bitmap.to_pil()

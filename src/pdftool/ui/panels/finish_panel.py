@@ -126,6 +126,7 @@ class FinishPanel(PanelBase):
         self._worker = None
         self._last_output: Path | None = None
         self._saving_inks = False
+        self._saved_inks: dict = {}            # いま保存している書き込み（保存中の書き足し・外れた線の判定用）
         self._marks: dict[PageRef, tuple[Rect, ...]] = {}
 
         outer = QVBoxLayout(self)
@@ -139,8 +140,8 @@ class FinishPanel(PanelBase):
         lay = QVBoxLayout(body)
 
         intro = QLabel(
-            "ページ番号・透かし・ラベルの追加や墨消し、2in1/4in1の面付けをして、新しいPDFとして保存します。"
-            "今の並び・回転・トリミングが反映され、元のPDFは変わりません。"
+            "ページ番号・透かし・ラベルの追加や墨消し、2in1/4in1の面付けをして、新しい PDF として保存します。"
+            "今の並び・回転・トリミングが反映され、元の PDF は変わりません。"
         )
         intro.setWordWrap(True)
         intro.setStyleSheet("color: #666;")
@@ -160,7 +161,7 @@ class FinishPanel(PanelBase):
         self.preview_btn.setToolTip("先頭ページの仕上がりを確認します（ファイルは作りません）")
         self.preview_btn.clicked.connect(self._preview)
         btns.addWidget(self.preview_btn)
-        self.run_btn = QPushButton("新しいPDFとして保存")
+        self.run_btn = QPushButton("新しい PDF として保存")
         self.run_btn.clicked.connect(self._run)
         btns.addWidget(self.run_btn)
         lay.addLayout(btns)
@@ -461,6 +462,7 @@ class FinishPanel(PanelBase):
             "stamped" if stamps else "redacted" if marks else "annotated"
         )
         self._saving_inks = bool(inks)
+        self._saved_inks = dict(inks)
         dest = naming.output_file(refs[0].source_path, suffix, ".pdf")
         passwords = self.window_.passwords_dict()
 
@@ -520,23 +522,31 @@ class FinishPanel(PanelBase):
         self._reset_running_state()
         saved_inks = self._saving_inks
         text = f"保存しました: {out.name}（{format_size(out.stat().st_size)}）"
+        complete = False
         if saved_inks:
-            self.window_.viewer.mark_ink_saved()         # 書き込みを保存した（終了時の確認の対象から外す）
+            # 保存中に書き足した線や、回転・削除で外れた線があれば、未保存のままにする（閉じるときに確認が出る）
+            complete = self.window_.viewer.ink_marks() == self._saved_inks
+            if complete:
+                self.window_.viewer.mark_ink_saved()     # 全部保存した（終了時の確認の対象から外す）
             self._saving_inks = False
             text += "\n書き込みを PDF に焼き込みました（この PDF では消せません）。原本は変更していません。"
+            if not complete:
+                text += "\n※この PDF に入っていない書き込みがあります（保存中に書き足した線、回転・削除で外れた線）。"
         self._last_output = out
         self.open_folder_btn.setVisible(True)
         self.status_label.setText(text)
         if saved_inks:
-            self._notify_ink_saved(out)
+            self._notify_ink_saved(out, complete)
 
-    def _notify_ink_saved(self, out: Path) -> None:
+    def _notify_ink_saved(self, out: Path, complete: bool = True) -> None:
         """書き込みを保存したことを、見逃さないようにダイアログでも知らせる（操作を止めない）。"""
         box = QMessageBox(QMessageBox.Icon.Information, "書き込みを保存しました",
-                          f"書き込みを PDF に焼き込んで保存しました。\n\n保存先: {out}\n\n"
+                          f"書き込みを PDF に焼き込んで保存しました。\n\n保存先:\n{out}\n\n"
                           "・この PDF では、書き込みを消しゴムで消せません\n"
                           "・原本の PDF は変更していません\n"
-                          "・ビューアの書き込みはそのまま残っています（保存済みの扱いです）",
+                          + ("・ビューアの書き込みはそのまま残っています（保存済みの扱いです）" if complete else
+                             "・この PDF に入っていない書き込みがあります（保存中に書き足した線、回転・削除で外れた線）。"
+                             "未保存の扱いのままです"),
                           QMessageBox.StandardButton.Ok, self.window_)
         box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         box.open()

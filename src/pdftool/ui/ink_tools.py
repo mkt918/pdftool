@@ -202,7 +202,7 @@ class InkToolBar(QObject):
         self.clear_btn.setToolTip("いま見ているページの書き込みをすべて消します（「1つ戻す」で戻せます）")
         self.clear_btn.clicked.connect(self.clear_page_clicked)
         self.save_btn = QPushButton("書き込みを保存…")
-        self.save_btn.setToolTip("「仕上げ」タブで、書き込みを含めた新しいPDFとして保存します")
+        self.save_btn.setToolTip("「仕上げ」タブで、書き込みを含めた新しい PDF として保存します")
         self.save_btn.clicked.connect(self.save_clicked)
         self.action_buttons = (self.layer_btn, self.undo_btn, self.clear_btn, self.save_btn)
         for b in self.action_buttons:
