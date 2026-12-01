@@ -784,4 +784,12 @@ FinishPanel の「書き込みを含める」が `ink_marks()` を読んで保�
 - `CompressPanel.note`: ページを編集した文書では、圧縮するのは元のファイルだと表示する。
 - `theme.apply_theme`: 配色はライトに固定。表・一覧・メニュー・確認ダイアログの書体は QSS で指定する。
 - 右の機能パネルの最小幅は 400。バッチ画面もスクロールする。
+- ツールバーの「保存」は `run_worker(write_pages, ...)` で別スレッド。書き始めた時点の並びを `PageList.mark_saved(pages)` に渡す
+  （保存中の編集は未保存のまま）。保存中は「保存」を押せない。
+- `MainWindow.confirm_without_redactions(refs, action, applied=())`: 墨消しの指定が反映されない出力の前に確かめる。
+  PDF や画像を出力する機能を足すときは、必ず呼ぶ。`MainWindow.has_unsaved()` は未保存の墨消しの指定も数える。
+  別の文書を開くと指定は消える（`FinishPanel.clear_marks`）。
+- `core/batch.list_pdfs(folder, recursive, cancel=None)`: フォルダごとに中断を確かめる（`BatchCancelled`）。
+  `compress_targets(pdfs)` は前回の圧縮結果（`utils/naming.is_output(path, "compressed")`）を除く。`batch_compress` も除く。
+- `BatchPanel` は件数を裏で数える（古い数え直しの結果は捨てる）。
 

@@ -339,7 +339,8 @@ def test_save_failure_is_explained(win, tmp_path: Path, monkeypatch):
     shown = []
     monkeypatch.setattr(win, "show_error", lambda msg, *a: shown.append(msg))
     win.save_dialog()
-    assert shown and "保存できませんでした" in shown[0]
+    assert wait_until(lambda: shown)
+    assert "保存できませんでした" in shown[0] and win.act_save.isEnabled()
 
 
 def test_compress_panel_says_edits_are_not_included(win, tmp_path: Path):

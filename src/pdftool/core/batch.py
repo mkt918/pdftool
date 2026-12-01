@@ -14,6 +14,7 @@ CLI:
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,6 +28,7 @@ from pdftool.core.compress import (
 )
 from pdftool.core.document import PdfEncryptedError, PdfError
 from pdftool.core.export import ExportCancelled, ExportOptions, export_pages
+from pdftool.utils import naming
 
 
 class BatchCancelled(Exception):
@@ -72,13 +74,28 @@ ProgressCallback = Callable[[BatchProgress], None]
 CancelCheck = Callable[[], bool]
 
 
-def list_pdfs(folder: Path | str, recursive: bool = False) -> list[Path]:
-    """フォルダ内の *.pdf を名前順で列挙する。"""
+def list_pdfs(folder: Path | str, recursive: bool = False, cancel: CancelCheck | None = None) -> list[Path]:
+    """フォルダ内の *.pdf を名前順で列挙する。
+
+    サブフォルダも含めると時間がかかりうる（ドライブ全体など）ので、フォルダ 1 つごとに cancel を確かめる
+    （True なら BatchCancelled）。読めないサブフォルダは飛ばす。
+    """
     folder = Path(folder)
     if not folder.is_dir():
         raise ValueError(f"フォルダが見つかりません: {folder}")
-    pattern = "**/*.pdf" if recursive else "*.pdf"
-    return sorted(folder.glob(pattern), key=lambda p: p.name)
+    found: list[Path] = []
+    for root, _dirs, files in os.walk(folder):
+        found.extend(Path(root) / name for name in files if name.lower().endswith(".pdf"))
+        if not recursive:
+            break
+        if cancel is not None and cancel():
+            raise BatchCancelled(BatchResult())
+    return sorted(found, key=lambda p: p.name)
+
+
+def compress_targets(pdfs: list[Path]) -> list[Path]:
+    """一括圧縮の対象。前回の圧縮結果（`yy-mm-dd_元名_compressed.pdf`）は、実行のたびに増えないよう除く。"""
+    return [p for p in pdfs if not naming.is_output(p, "compressed")]
 
 
 def _run_batch(
@@ -126,10 +143,13 @@ def batch_compress(
     progress: ProgressCallback | None = None,
     cancel: CancelCheck | None = None,
 ) -> BatchResult:
-    """フォルダ内の PDF をまとめて圧縮する。target_mb / preset のどちらか一方を指定する。"""
+    """フォルダ内の PDF をまとめて圧縮する。target_mb / preset のどちらか一方を指定する。
+
+    前回の圧縮結果は対象にしない（compress_targets）。
+    """
     if (target_mb is None) == (preset is None):
         raise ValueError("target_mb と preset はどちらか一方だけ指定してください")
-    pdfs = list_pdfs(folder, recursive)
+    pdfs = compress_targets(list_pdfs(folder, recursive, cancel))
 
     def process_one(path: Path) -> BatchItemResult:
         if target_mb is not None:
@@ -151,7 +171,7 @@ def batch_export(
     cancel: CancelCheck | None = None,
 ) -> BatchResult:
     """フォルダ内の PDF をまとめて画像書き出しする。"""
-    pdfs = list_pdfs(folder, recursive)
+    pdfs = list_pdfs(folder, recursive, cancel)
 
     def process_one(path: Path) -> BatchItemResult:
         original_size = path.stat().st_size

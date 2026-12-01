@@ -168,6 +168,8 @@ class ExportPanel(PanelBase):
             self.window_.show_error(str(e))
             return
         refs = [pl[r] for r in rows]
+        if not self.window_.confirm_without_redactions(refs, "書き出す"):
+            return
 
         options = ExportOptions(
             dpi=self.dpi_spin.value(),

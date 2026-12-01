@@ -85,6 +85,11 @@ def build_output(
                        inks=inks or None, progress=progress, cancel=cancel)
 
 
+def _page_of(ref: PageRef) -> tuple[Path, int]:
+    """元のどのページか（回転・トリミングが違っても同じ）。"""
+    return ref.source_path, ref.source_index
+
+
 def marks_by_index(refs: Sequence[PageRef], marks: dict) -> dict:
     """PageRef ごとの指定（墨消しの範囲・書き込みの線）を、refs の何番目かへ直す。"""
     return {i: marks[r] for i, r in enumerate(refs) if marks.get(r)}
@@ -128,6 +133,8 @@ class FinishPanel(PanelBase):
         self._saving_inks = False
         self._saved_inks: dict = {}            # いま保存している書き込み（保存中の書き足し・外れた線の判定用）
         self._marks: dict[PageRef, tuple[Rect, ...]] = {}
+        self._saving_marks: dict = {}          # いま保存している墨消しの指定
+        self._saved_marks: dict = {}           # 保存し終えた墨消しの指定（閉じるときの確認に使う）
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -363,6 +370,32 @@ class FinishPanel(PanelBase):
         live = set(pl.pages) if pl else set()
         return {r: v for r, v in self._marks.items() if r in live}
 
+    def marked_refs(self) -> list[PageRef]:
+        """墨消しを指定したページ（指定した時点の PageRef）。"""
+        return [r for r, v in self._marks.items() if v]
+
+    def unapplied_page_count(self, refs: Sequence[PageRef], applied=()) -> int:
+        """refs を出力するとき、墨消しの指定が反映されないページの数。
+
+        applied は今回の出力に反映する指定（PageRef）。回転・トリミングで外れた指定も、
+        元のページが出力に含まれていれば、隠すつもりのページとして数える。
+        """
+        here = {_page_of(r) for r in refs}
+        missed = {_page_of(r) for r, v in self._marks.items() if v and r not in applied}
+        return len(here & missed)
+
+    def has_unsaved_marks(self) -> bool:
+        """今の文書にあるページの墨消しで、まだ保存していない指定がある。"""
+        pl = self.window_.page_list
+        here = {_page_of(r) for r in pl.pages} if pl else set()
+        return any(v and _page_of(r) in here and self._saved_marks.get(r) != v for r, v in self._marks.items())
+
+    def clear_marks(self) -> None:
+        """別の文書を開いたら、前の文書の指定は持ち越さない。"""
+        self._marks, self._saved_marks, self._saving_marks = {}, {}, {}
+        self.rd_box.setChecked(False)
+        self._update_state()
+
     def _collect_marks(self) -> dict[PageRef, tuple[Rect, ...]]:
         if not self.rd_box.isChecked():
             return {}
@@ -458,9 +491,13 @@ class FinishPanel(PanelBase):
             self.window_.show_error(str(e))
             return
         refs = list(pl.pages)
+        # 墨消しを指定したのに今回の出力に入らないページ（チェックを外した・回転で外れた）があれば確かめる
+        if not self.window_.confirm_without_redactions(refs, "保存", applied=marks):
+            return
         suffix = impose.label if impose else (
             "stamped" if stamps else "redacted" if marks else "annotated"
         )
+        self._saving_marks = dict(marks)
         self._saving_inks = bool(inks)
         self._saved_inks = dict(inks)
         dest = naming.output_file(refs[0].source_path, suffix, ".pdf")
@@ -519,6 +556,7 @@ class FinishPanel(PanelBase):
         self._update_state()
 
     def _on_finished(self, out: Path) -> None:
+        self._saved_marks.update(self._saving_marks)
         self._reset_running_state()
         saved_inks = self._saving_inks
         text = f"保存しました: {out.name}（{format_size(out.stat().st_size)}）"

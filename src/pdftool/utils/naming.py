@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from pathlib import Path
 
@@ -56,6 +57,11 @@ def output_file(
     directory = out_dir if out_dir is not None else source.parent
     name = f"{date_prefix(today)}_{source.stem}_{suffix}{ext}"
     return unique_path(directory / name)
+
+
+def is_output(path: Path, suffix: str) -> bool:
+    """`output_file()` が作った名前（`yy-mm-dd_元名_suffix.ext` と `_2` などの番号付き）かどうか。"""
+    return re.fullmatch(rf"\d{{2}}-\d{{2}}-\d{{2}}_.+_{re.escape(suffix)}(_\d+)?", Path(path).stem) is not None
 
 
 def output_dir(

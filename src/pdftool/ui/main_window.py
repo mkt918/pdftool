@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
 from pdftool.core.compress import format_size
 from pdftool.core.document import PdfDocument, PdfEncryptedError, PdfError
 from pdftool.core.images import convert_images, is_image
-from pdftool.core.pageops import PageList
+from pdftool.core.pageops import PageList, write_pages
 from pdftool.ui.panels.base import PanelBase
 from pdftool.ui.preview_dialog import PagePreviewDialog
 from pdftool.ui.panels.batch_panel import BatchPanel
@@ -128,6 +128,7 @@ class MainWindow(QMainWindow):
         self._workers: list[Worker] = []   # 実行中ワーカーの参照保持（GC 防止）
         self._bg_workers: list[Worker] = []   # ビューアの先読み描画（終了確認の対象外）
         self._closing = False
+        self._saving = False                 # ツールバーの「保存」を書き出している間
         self._on_document_changed()
         self._on_tab_changed(self.tabs.currentIndex())
         self._fetch_gs_version()
@@ -338,6 +339,8 @@ class MainWindow(QMainWindow):
         has = pl is not None and len(pl) > 0
         for a in (self.act_save, self.act_append, self.act_rot_l, self.act_rot_r, self.act_delete):
             a.setEnabled(has)
+        if self._saving:                      # 保存が終わるまで、二重には保存しない
+            self.act_save.setEnabled(False)
         self.act_undo.setEnabled(bool(pl and pl.can_undo))
         self.act_redo.setEnabled(bool(pl and pl.can_redo))
         if has:
@@ -405,6 +408,7 @@ class MainWindow(QMainWindow):
             self.model.set_password(path, password)
         self.model.set_page_list(pl)
         self.viewer.clear_ink()          # 書き込みは文書ごと。前の文書の線は持ち越さない
+        self.finish_panel.clear_marks()  # 墨消しの指定も同じ
         return True
 
     def append_pdf(self, path: Path | str) -> bool:
@@ -483,28 +487,70 @@ class MainWindow(QMainWindow):
 
     def save_dialog(self) -> None:
         pl = self.page_list
-        if not pl:
+        if not pl or self._saving:
+            return
+        pages = pl.pages                       # 書き始めた時点の並びを保存する（保存中の編集は未保存のまま）
+        if not self.confirm_without_redactions(pages, "保存"):
             return
         default = pl.default_output_path()
         f, _ = QFileDialog.getSaveFileName(self, "名前を付けて保存", str(default), "PDF (*.pdf)")
         if not f:
             return
-        try:
-            out = pl.save(f)
-        except PdfError as e:
-            self.show_error(e.message)
-            return
-        except Exception as e:  # noqa: BLE001 — 保存先が書けない・使用中などは、理由を見せて作業を続けられるように
-            self.show_error("保存できませんでした。保存先のフォルダに書き込めるか、同じ名前のファイルを"
-                            f"他のアプリで開いていないか確認してください。\n\n{type(e).__name__}: {e}")
-            return
-        self._on_document_changed()
-        self.statusBar().showMessage(f"保存しました: {out.name}（{format_size(out.stat().st_size)}）", 8000)
+
+        def end() -> None:
+            self._saving = False
+            self._on_document_changed()
+
+        def finished(out: Path) -> None:
+            pl.mark_saved(pages)
+            end()
+            self.statusBar().showMessage(f"保存しました: {out.name}（{format_size(out.stat().st_size)}）", 8000)
+
+        def failed(message: str, e: object) -> None:
+            end()
+            self.statusBar().clearMessage()
+            if isinstance(e, PdfError):
+                self.show_error(message)
+            else:            # 保存先が書けない・使用中などは、理由を見せて作業を続けられるように
+                self.show_error("保存できませんでした。保存先のフォルダに書き込めるか、同じ名前のファイルを"
+                                f"他のアプリで開いていないか確認してください。\n\n{message}")
+
+        def cancelled(_partial=None) -> None:
+            end()
+            self.statusBar().showMessage("保存を中断しました", 8000)
+
+        self._saving = True
+        self.act_save.setEnabled(False)
+        self.statusBar().showMessage("保存しています…")
+        self.run_worker(
+            write_pages, pages, f, self.passwords_dict(),
+            on_finished=finished, on_error=failed, on_cancelled=cancelled,
+            on_progress=lambda p: self.statusBar().showMessage(f"保存しています… {p.current}/{p.total}"),
+        )
+
+    @property
+    def finish_panel(self) -> FinishPanel:
+        return next(p for p in self.panels if isinstance(p, FinishPanel))
+
+    def confirm_without_redactions(self, refs, action: str, applied=()) -> bool:
+        """墨消しを指定したページを、墨消し無しで出力しようとしていたら確かめる。続けてよければ True。
+
+        refs は出力するページ、applied は今回の出力に反映する墨消しの指定（FinishPanel.unapplied_page_count）。
+        """
+        n = self.finish_panel.unapplied_page_count(refs, applied)
+        return not n or self._confirm(
+            "墨消しは含まれません",
+            f"墨消しを指定したページが {n} ページ含まれています。\n"
+            "このまま出力すると墨消しは反映されず、隠したい内容が読める状態になります。\n"
+            "墨消しを反映するには、「仕上げ」タブから保存してください。",
+            f"含めずに{action}",
+        )
 
     def has_unsaved(self) -> bool:
-        """保存していないページ編集か、保存していない書き込み（ペン・蛍光ペン）がある。"""
+        """保存していないページ編集・書き込み（ペン・蛍光ペン）・墨消しの指定がある。"""
         ink = self.viewer.ink_dirty and self.viewer.ink_count() > 0     # 描いて全部戻したら、失うものは無い
-        return bool(self.page_list is not None and self.page_list.is_modified) or ink
+        edited = bool(self.page_list is not None and self.page_list.is_modified)
+        return edited or ink or self.finish_panel.has_unsaved_marks()
 
     def _save_ink(self) -> None:
         """ビューアの「書き込みを保存…」: 仕上げタブを開き、書き込みを含める項目をオンにする。"""
@@ -531,7 +577,7 @@ class MainWindow(QMainWindow):
         ボタンは「破棄して○○」と「戻る」。Yes/No だとどちらが何をするか分かりにくいため。
         """
         box = QMessageBox(QMessageBox.Icon.Warning, "保存していない変更があります",
-                          "保存していない変更（ページの編集・書き込み）があります。\n"
+                          "保存していない変更（ページの編集・書き込み・墨消しの指定）があります。\n"
                           f"このまま{action}と、それらは失われます。", parent=self)
         discard = box.addButton(f"破棄して{action}", QMessageBox.ButtonRole.DestructiveRole)
         back = box.addButton("戻る", QMessageBox.ButtonRole.RejectRole)

@@ -229,6 +229,7 @@ def test_batch_panel_compress(monkeypatch, win: MainWindow, tmp_path: Path):
     panel.folder_edit.setText(str(d))
     panel.radio_compress.setChecked(True)
     panel.c_radio_preset.setChecked(True)
+    assert wait_until(panel.run_btn.isEnabled)
     panel.run_btn.click()
     assert wait_until(lambda: "完了" in panel.status_label.text())
     assert panel.table.rowCount() == 2
@@ -244,6 +245,7 @@ def test_batch_panel_export(win: MainWindow, tmp_path: Path):
     panel.folder_edit.setText(str(d))
     panel.radio_export.setChecked(True)
     panel.e_dpi_spin.setValue(72)
+    assert wait_until(panel.run_btn.isEnabled)
     panel.run_btn.click()
     assert wait_until(lambda: "完了" in panel.status_label.text())
     assert panel.table.rowCount() == 1
@@ -265,7 +267,7 @@ def test_batch_panel_summary_updates_with_valid_folder(win: MainWindow, tmp_path
     make_image_pdf(d / "b.pdf", pages=1)
     panel = batch_panel(win)
     panel.folder_edit.setText(str(d))
-    assert panel.run_btn.isEnabled()
+    assert wait_until(panel.run_btn.isEnabled)
     assert "2 件" in panel.folder_status_label.text()
     assert "圧縮" in panel.folder_status_label.text()
 
@@ -281,8 +283,8 @@ def test_batch_panel_run_disabled_without_gs(win: MainWindow, tmp_path: Path):
     win.gs_path = None
     panel.folder_edit.setText(str(d))
     panel.radio_compress.setChecked(True)
+    assert wait_until(lambda: "Ghostscript" in panel.folder_status_label.text())
     assert not panel.run_btn.isEnabled()
-    assert "Ghostscript" in panel.folder_status_label.text()
 
 
 # ---------------------------------------------------------------------------

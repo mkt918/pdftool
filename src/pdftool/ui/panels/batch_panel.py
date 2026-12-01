@@ -34,7 +34,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from pdftool.core.batch import BatchProgress, BatchResult, batch_compress, batch_export, list_pdfs
+from pdftool.core.batch import (
+    BatchProgress,
+    BatchResult,
+    batch_compress,
+    batch_export,
+    compress_targets,
+    list_pdfs,
+)
 from pdftool.core.compress import format_size
 from pdftool.core.export import ExportOptions
 from pdftool.ui.panels.base import PanelBase
@@ -50,6 +57,9 @@ class BatchPanel(PanelBase):
         super().__init__(window, parent)
         self._worker = None
         self._target_folder: Path | None = None
+        self._found: list[Path] | None = None      # 指定フォルダの PDF（None は数えている途中）
+        self._counter = None                       # 数えているワーカー
+        self._count_id = 0                         # 古い数え直しの結果を捨てるための番号
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -131,10 +141,9 @@ class BatchPanel(PanelBase):
         lay.addWidget(self.open_folder_btn)
 
         # 何が起きるか（対象件数・実行内容）を先に見せる。実行してから気づくより分かりやすいので。
-        for w in (self.folder_edit,):
-            w.textChanged.connect(self._update_summary)
-        for w in (self.recursive_check, self.radio_compress, self.radio_export,
-                  self.c_radio_target, self.c_radio_preset):
+        self.folder_edit.textChanged.connect(self._recount)
+        self.recursive_check.toggled.connect(self._recount)
+        for w in (self.radio_compress, self.radio_export, self.c_radio_target, self.c_radio_preset):
             w.toggled.connect(self._update_summary)
         self.c_target_spin.valueChanged.connect(self._update_summary)
         self.c_preset_combo.currentIndexChanged.connect(self._update_summary)
@@ -193,8 +202,39 @@ class BatchPanel(PanelBase):
         start = self.window_.settings.value("last_batch_dir", "")
         d = QFileDialog.getExistingDirectory(self, "処理するフォルダを選ぶ", start)
         if d:
-            self.folder_edit.setText(d)  # -> _update_summary が textChanged 経由で呼ばれる
+            self.folder_edit.setText(d)  # -> _recount が textChanged 経由で呼ばれる
             self.window_.settings.setValue("last_batch_dir", d)
+
+    def _recount(self, *_args) -> None:
+        """指定フォルダの PDF を裏で数え直す（大きなフォルダでも画面を止めない）。"""
+        if self._counter is not None:
+            self._counter.cancel()
+            self._counter = None
+        self._count_id += 1
+        self._found = None
+        folder = self.folder_edit.text().strip()
+        if folder and Path(folder).is_dir():
+            number = self._count_id
+
+            def done(pdfs, error: str = "") -> None:
+                if number != self._count_id:
+                    return
+                self._counter = None
+                self._found = pdfs
+                self._update_summary()
+                if error:
+                    self._show_summary(f"⚠ フォルダを調べられません: {error}", "#b00", False)
+
+            self._counter = self.window_.run_worker(
+                list_pdfs, Path(folder), self.recursive_check.isChecked(),
+                on_finished=done, on_error=lambda msg, _e: done([], msg), background=True,
+            )
+        self._update_summary()
+
+    def _show_summary(self, text: str, color: str, runnable: bool) -> None:
+        self.folder_status_label.setText(text)
+        self.folder_status_label.setStyleSheet(f"color: {color};")
+        self.run_btn.setEnabled(runnable)
 
     def _update_summary(self, *_args) -> None:
         """フォルダの状態と、実行すると何件・何をするかを実行前に一目でわかるようにする。"""
@@ -202,31 +242,31 @@ class BatchPanel(PanelBase):
             return  # 実行中は入力欄がロックされているのでそのまま
         folder = self.folder_edit.text().strip()
         if not folder:
-            self.folder_status_label.setText("フォルダを指定すると、対象件数がここに表示されます")
-            self.folder_status_label.setStyleSheet("color: #666;")
-            self.run_btn.setEnabled(False)
+            self._show_summary("フォルダを指定すると、対象件数がここに表示されます", "#666", False)
             return
-        folder_path = Path(folder)
-        if not folder_path.is_dir():
-            self.folder_status_label.setText("⚠ フォルダが見つかりません")
-            self.folder_status_label.setStyleSheet("color: #b00;")
-            self.run_btn.setEnabled(False)
+        if not Path(folder).is_dir():
+            self._show_summary("⚠ フォルダが見つかりません", "#b00", False)
             return
-        pdfs = list_pdfs(folder_path, self.recursive_check.isChecked())
+        if self._found is None:
+            self._show_summary("PDF を数えています…", "#666", False)
+            return
+        if not self._found:
+            self._show_summary("⚠ このフォルダに PDF が見つかりません", "#b00", False)
+            return
+        compressing = self.radio_compress.isChecked()
+        pdfs = compress_targets(self._found) if compressing else self._found
+        skipped = len(self._found) - len(pdfs)
+        note = f"\n前回の圧縮結果 {skipped} 件は対象外です" if skipped else ""
         if not pdfs:
-            self.folder_status_label.setText("⚠ このフォルダに PDF が見つかりません")
-            self.folder_status_label.setStyleSheet("color: #b00;")
-            self.run_btn.setEnabled(False)
+            self._show_summary(f"⚠ 圧縮する PDF がありません{note}", "#b00", False)
             return
-        if self.radio_compress.isChecked() and self.window_.gs_path is None:
-            self.folder_status_label.setText(
-                f"{len(pdfs)} 件の PDF が見つかりました（⚠ Ghostscript未検出のため圧縮はできません）"
-            )
-            self.folder_status_label.setStyleSheet("color: #b00;")
-            self.run_btn.setEnabled(False)
+        if compressing and self.window_.gs_path is None:
+            self._show_summary(
+                f"{len(pdfs)} 件の PDF が見つかりました（⚠ Ghostscript未検出のため圧縮はできません）{note}",
+                "#b00", False)
             return
 
-        if self.radio_compress.isChecked():
+        if compressing:
             mode = "圧縮"
             detail = (
                 f"目標 {self.c_target_spin.value():.0f}MB以下"
@@ -236,9 +276,7 @@ class BatchPanel(PanelBase):
         else:
             mode = "画像書き出し"
             detail = f"{self.e_dpi_spin.value()}dpi・{self.e_fmt_combo.currentText()}"
-        self.folder_status_label.setText(f"✓ {len(pdfs)} 件の PDF を{mode}します（{detail}）")
-        self.folder_status_label.setStyleSheet("color: #076b07;")
-        self.run_btn.setEnabled(True)
+        self._show_summary(f"✓ {len(pdfs)} 件の PDF を{mode}します（{detail}）{note}", "#076b07", True)
 
     # -- 実行 -------------------------------------------------------------
     def _run(self) -> None:
@@ -325,7 +363,7 @@ class BatchPanel(PanelBase):
         self.cancel_btn.setEnabled(False)
         self.progress.setVisible(False)
         self._set_running_ui(False)
-        self._update_summary()  # run_btn の有効/無効も含め、現在のフォルダ状態に合わせ直す
+        self._recount()  # 出力が増えているので数え直し、run_btn の有効/無効も現在の状態に合わせる
 
     def _on_finished(self, result: BatchResult) -> None:
         self._reset_running_state()

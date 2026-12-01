@@ -173,6 +173,10 @@ class CompressPanel(PanelBase):
         src = self.window_.current_source()
         if src is None:
             return
+        # 圧縮は元のファイル全体が出力されるので、画面で削除したページの墨消しも対象にする
+        whole = [r for r in self.window_.finish_panel.marked_refs() if r.source_path == src]
+        if not self.window_.confirm_without_redactions(whole, "圧縮"):
+            return
         self._set_running_ui(True)
         self.run_btn.setEnabled(False)
         self.cancel_btn.setEnabled(True)

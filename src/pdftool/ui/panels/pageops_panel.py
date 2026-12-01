@@ -201,11 +201,15 @@ class PageOpsPanel(PanelBase):
         rows = self.window_.view.selected_rows()
         if pl is None or not rows:
             return
+        if not self.window_.confirm_without_redactions([pl[r] for r in rows], "分割"):
+            return
         self._start_split(pl.export_subset, rows, on_done=lambda out: f"書き出しました: {out.name}")
 
     def _split_all(self) -> None:
         pl = self.window_.page_list
         if pl is None or len(pl) == 0:
+            return
+        if not self.window_.confirm_without_redactions(pl.pages, "分割"):
             return
         self._start_split(
             pl.export_split_all,

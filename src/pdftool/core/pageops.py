@@ -329,8 +329,12 @@ class PageList:
             raise ValueError("ページがありません")
         dest = Path(dest) if dest is not None else self.default_output_path()
         out = write_pages(self._pages, dest, self._passwords, stamps=stamps, progress=progress, cancel=cancel)
-        self._saved_state = self._pages
+        self.mark_saved(self._pages)
         return out
+
+    def mark_saved(self, pages: Sequence[PageRef]) -> None:
+        """pages の内容を保存した、と覚える（別スレッドで write_pages した場合は、書き始めた時点の並びを渡す）。"""
+        self._saved_state = tuple(pages)
 
     def export_subset(self, indices: Iterable[int], dest: Path | str | None = None) -> Path:
         """選択ページだけを別ファイルに書き出す（分割）。編集状態は変えない。"""
