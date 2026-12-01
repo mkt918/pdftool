@@ -697,6 +697,8 @@ add_image_page(writer, img, dpi=200) -> PageObject
 UI: `ui/redact_dialog.py`（RedactCanvas / RedactDialog）。FinishPanel が `{PageRef: (Rect, ...)}` で指定を持ち、
 保存時に `marks_by_index(refs, marks)`（墨消し・書き込み共通）で番号へ直す。回転・トリミングで PageRef が変わると指定は外れる
 （ずれた位置を塗らないため。パネルに「外れた指定」の件数を出す）。出力名は墨消しだけなら `_redacted.pdf`。
+`RedactDialog.apply_to_all()`（`apply_all_btn`）はいまのページの範囲を全 `PageRef` に足す（同じ範囲は二重にしない・元からある指定は残す）。
+`clear_all()`（`clear_all_btn`）は `_confirm_clear_all()` の確認後に全指定を消す。件数と結果は `count_label`、`page_label` は「1 / 12」だけ。
 
 ### 手書きの書き込み（core/ink.py、ui/ink_tools.py、ui/viewer.py）
 

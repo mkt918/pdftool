@@ -1,7 +1,8 @@
 """墨消しの範囲を指定するダイアログ。
 
 ページを大きく表示し、ドラッグで黒塗りの範囲を描く。右クリックでその範囲を消す。
-＜ ＞ や ←/→ でページを移動できる。範囲は PageRef ごとに「見た目のページに対する割合」で持つ
+＜ ＞ や ←/→ でページを移動できる。「全 N ページに適用」で、いまのページの範囲を全ページの同じ場所
+（ページに対する割合）にかけられる。範囲は PageRef ごとに「見た目のページに対する割合」で持つ
 （core/redact.py の Rect）。回転・トリミングでページの見た目が変わると、その PageRef は別物に
 なるので、指定は自然に外れる（ずれた位置を黒塗りしないため）。
 """
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
@@ -158,6 +160,9 @@ class RedactDialog(QDialog):
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #666;")
         lay.addWidget(hint)
+        self.count_label = QLabel()                      # 指定した数と、まとめて操作した結果
+        self.count_label.setWordWrap(True)
+        lay.addWidget(self.count_label)
         self.canvas = RedactCanvas()
         self.canvas.rects_changed.connect(self._store)
         lay.addWidget(self.canvas, 1)
@@ -169,9 +174,14 @@ class RedactDialog(QDialog):
         self.next_btn.clicked.connect(lambda: self.go(self._row + 1))
         self.page_label = QLabel()
         self.page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.page_label.setMinimumWidth(180)
+        self.page_label.setMinimumWidth(80)
+        self.apply_all_btn = QPushButton(f"全 {len(self._refs)} ページに適用")
+        self.apply_all_btn.setToolTip("このページの黒塗りの範囲を、全ページの同じ場所にもかけます（各ページに元からある指定は残ります）")
+        self.apply_all_btn.clicked.connect(self.apply_to_all)
         self.clear_btn = QPushButton("このページの指定を消す")
         self.clear_btn.clicked.connect(self.canvas.clear)
+        self.clear_all_btn = QPushButton("全ページの指定を消す")
+        self.clear_all_btn.clicked.connect(self.clear_all)
         self.ok_btn = QPushButton("決定")
         self.ok_btn.setDefault(True)
         self.ok_btn.clicked.connect(self.accept)
@@ -181,12 +191,17 @@ class RedactDialog(QDialog):
         nav.addWidget(self.page_label)
         nav.addWidget(self.next_btn)
         nav.addStretch(1)
+        nav.addWidget(self.apply_all_btn)
         nav.addWidget(self.clear_btn)
+        nav.addWidget(self.clear_all_btn)
+        nav.addStretch(1)
         nav.addWidget(cancel_btn)
         nav.addWidget(self.ok_btn)
         lay.addLayout(nav)
+        for b in (self.prev_btn, self.next_btn, self.apply_all_btn, self.clear_btn, self.clear_all_btn):
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)    # 押した後も ←/→ でページを移動できるように
 
-        self.resize(820, 900)
+        self.resize(980, 900)
         self._show_row()
 
     # -- 結果 -------------------------------------------------------------
@@ -201,6 +216,35 @@ class RedactDialog(QDialog):
         else:
             self._marks.pop(ref, None)
         self._refresh_nav()
+
+    # -- まとめて指定 -------------------------------------------------------
+    def apply_to_all(self) -> None:
+        """いまのページの範囲を、全ページの同じ場所（ページに対する割合）に足す。同じ範囲は二重にしない。"""
+        current = tuple(self.canvas.rects())
+        if not current:
+            return
+        for ref in self._refs:
+            old = self._marks.get(ref, ())
+            self._marks[ref] = old + tuple(r for r in current if r not in old)
+        self._show_row()
+        self._refresh_nav(f"このページの {len(current)} か所を、全 {len(self._refs)} ページの同じ場所にかけました。")
+
+    def clear_all(self) -> None:
+        if not self._marks or not self._confirm_clear_all():
+            return
+        self._marks.clear()
+        self._show_row()
+        self._refresh_nav("全ページの指定を消しました。")
+
+    def _confirm_clear_all(self) -> bool:
+        box = QMessageBox(QMessageBox.Icon.Question, "全ページの指定を消す",
+                          f"{len(self._marks)} ページ分の黒塗りの指定を、すべて消します。", parent=self)
+        ok = box.addButton("全ページから消す", QMessageBox.ButtonRole.DestructiveRole)
+        back = box.addButton("戻る", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(back)
+        box.setEscapeButton(back)
+        box.exec()
+        return box.clickedButton() is ok
 
     # -- ページ移動 ---------------------------------------------------------
     @property
@@ -230,16 +274,18 @@ class RedactDialog(QDialog):
         self.canvas.set_page(self._render(self._row), self._marks.get(ref, ()))
         self._refresh_nav()
 
-    def _refresh_nav(self) -> None:
+    def _refresh_nav(self, message: str = "") -> None:
         pages = len(self._marks)
         spots = sum(len(v) for v in self._marks.values())
         here = len(self._marks.get(self._refs[self._row], ()))
-        self.page_label.setText(
-            f"{self._row + 1} / {len(self._refs)}（このページ {here} か所・全体 {pages} ページ {spots} か所）"
-        )
+        self.page_label.setText(f"{self._row + 1} / {len(self._refs)}")
+        counts = f"指定: このページ {here} か所・全体 {pages} ページ {spots} か所"
+        self.count_label.setText(f"{message}　{counts}" if message else counts)
         self.prev_btn.setEnabled(self._row > 0)
         self.next_btn.setEnabled(self._row < len(self._refs) - 1)
         self.clear_btn.setEnabled(here > 0)
+        self.apply_all_btn.setEnabled(here > 0 and len(self._refs) > 1)
+        self.clear_all_btn.setEnabled(pages > 0)
 
     def keyPressEvent(self, e: QKeyEvent) -> None:
         k = e.key()

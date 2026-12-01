@@ -136,6 +136,69 @@ def test_dialog_draw_and_delete(app, tmp_path: Path):
     dlg.close()
 
 
+def test_apply_to_all_pages_puts_the_same_area_on_every_page(app, tmp_path: Path):
+    from pdftool.ui.redact_dialog import RedactDialog
+
+    src = make_text_pdf(tmp_path / "a.pdf", ["SECRET1", "SECRET2", "SECRET3"])
+    refs = [PageRef(src, 0), PageRef(src, 1), PageRef(src, 2)]
+    own = (0.6, 0.6, 0.8, 0.7)
+    dlg = RedactDialog(refs, {refs[2]: (own,)})
+    dlg.show()
+    app.processEvents()
+    assert not dlg.apply_all_btn.isEnabled()                  # このページに指定が無い間は押せない
+    assert dlg.clear_all_btn.isEnabled() and "全 3 ページ" in dlg.apply_all_btn.text()
+    _drag(dlg.canvas, (0.1, 0.1), (0.5, 0.2))
+    (rect,) = dlg.marks()[refs[0]]
+    dlg.apply_all_btn.click()
+    assert dlg.marks() == {refs[0]: (rect,), refs[1]: (rect,), refs[2]: (own, rect)}     # 元からある指定は残る
+    assert "全 3 ページ" in dlg.count_label.text() and "全体 3 ページ 4 か所" in dlg.count_label.text()
+    dlg.apply_all_btn.click()                                 # もう一度押しても二重にならない
+    assert dlg.marks()[refs[1]] == (rect,) and dlg.marks()[refs[2]] == (own, rect)
+    dlg.go(1)
+    assert dlg.canvas.rects() == [rect]                       # 移った先にも描かれている
+    dlg.close()
+
+
+def test_clear_all_pages_asks_first(app, tmp_path: Path, monkeypatch):
+    from pdftool.ui.redact_dialog import RedactDialog
+
+    src = make_text_pdf(tmp_path / "a.pdf", ["A", "B"])
+    refs = [PageRef(src, 0), PageRef(src, 1)]
+    dlg = RedactDialog(refs, {refs[0]: (COVER,), refs[1]: (COVER,)})
+    answer = [False]
+    monkeypatch.setattr(dlg, "_confirm_clear_all", lambda: answer[0])
+    dlg.clear_all_btn.click()
+    assert len(dlg.marks()) == 2                              # 「戻る」なら残る
+    answer[0] = True
+    dlg.clear_all_btn.click()
+    assert dlg.marks() == {} and dlg.canvas.rects() == []
+    assert not dlg.clear_all_btn.isEnabled() and not dlg.apply_all_btn.isEnabled()
+    dlg.close()
+
+
+def test_apply_to_all_saves_every_page_redacted(win, tmp_path: Path, monkeypatch):
+    """全ページに適用 → 保存すると、どのページの同じ場所の文字も消える。"""
+    from pdftool.ui.redact_dialog import RedactDialog
+
+    src = make_text_pdf(tmp_path / "名簿.pdf", ["SECRET1", "SECRET2", "SECRET3"])
+    win.open_pdf(src)
+    panel = win.panels[3]
+
+    def fake_exec(self):
+        self.canvas._rects = [COVER]
+        self._store()
+        self.apply_all_btn.click()
+        return RedactDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(RedactDialog, "exec", fake_exec)
+    panel.rd_edit_btn.click()
+    assert "3 ページ・3 か所" in panel.rd_label.text()
+    panel.run_btn.click()
+    assert wait_until(lambda: "保存しました" in panel.status_label.text())
+    reader = PdfReader(str(panel._last_output))
+    assert all("SECRET" not in pg.extract_text() for pg in reader.pages)
+
+
 def test_finish_panel_redaction(win, tmp_path: Path, monkeypatch):
     from pdftool.ui import redact_dialog
 
