@@ -10,6 +10,7 @@ GUI 非依存。PySide6 を import しないこと。
     で内容の外接範囲を求め、その外側に pad_mm の余白を足して残す。
 
 結果は `Crop`（左,上,右,下 の余白割合。回転前の見た目が基準）で、`PageList.set_crops()` に渡す。
+「半分に分ける」をしたページ（PageRef.base あり）は、分けた範囲を 1 ページとみなして、その中で調べて切る。
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from typing import Callable, Sequence
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-from pdftool.core.document import Crop, PdfDocument, validate_crop
+from pdftool.core.document import Crop, PdfDocument, compose_crop, rotate_crop, validate_crop
 from pdftool.core.pageops import PageRef
 
 MM = 72.0 / 25.4
@@ -97,10 +98,14 @@ def content_bbox(mask: Image.Image, min_count: int = 2) -> tuple[int, int, int, 
 # 自動トリミング
 # ---------------------------------------------------------------------------
 def content_margins(
-    doc: PdfDocument, index: int, *, pad_mm: float = 5.0, dpi: float = 50.0, edge: float = 0.015
+    doc: PdfDocument, index: int, *, pad_mm: float = 5.0, dpi: float = 50.0, edge: float = 0.015,
+    base: Crop | None = None,
 ) -> Crop | None:
-    """内容の外側に pad_mm の余白を残したときの Crop。白紙（内容なし）なら None。"""
-    gray = doc.render_page(index, dpi=dpi).convert("L")
+    """内容の外側に pad_mm の余白を残したときの Crop。白紙（内容なし）なら None。
+
+    base を渡すと、その範囲だけを描画して調べ、結果も base の範囲に対する割合で返す。
+    """
+    gray = doc.render_page(index, dpi=dpi, crop=base).convert("L")
     bbox = content_bbox(ink_mask(gray, edge))
     if bbox is None:
         return None
@@ -126,7 +131,8 @@ def auto_crops(
     - 白紙ページは結果に含めない（今のトリミングを変えない）
     - unify=True なら、検出した全ページの余白の最小値（＝全ページの内容を含む範囲）を全ページに掛ける。
       同じ用紙サイズのスキャンで、ページごとにサイズがばらつかないようにしたいとき用
-    - 検出は常に「トリミング前・回転前」の見た目で行う（既存の crop/rotation は無視）
+    - 検出は常に「トリミング前・回転前」の見た目で行う（既存の余白トリミングと rotation は無視）
+    - 半分に分けたページは、分けた範囲（ref.base）の中だけを調べる。unify もその範囲に対する割合でそろえる
     """
     passwords = passwords or {}
     docs: dict[Path, PdfDocument] = {}
@@ -140,7 +146,7 @@ def auto_crops(
             doc = docs.get(ref.source_path)
             if doc is None:
                 doc = docs[ref.source_path] = PdfDocument(ref.source_path, password=passwords.get(ref.source_path))
-            c = content_margins(doc, ref.source_index, pad_mm=pad_mm)
+            c = content_margins(doc, ref.source_index, pad_mm=pad_mm, base=ref.base)
             if c is not None:
                 try:
                     found[i] = validate_crop(c) or (0.0, 0.0, 0.0, 0.0)
@@ -153,9 +159,9 @@ def auto_crops(
             d.close()
 
     if unify and found:
-        common = tuple(min(c[k] for c in found.values()) for k in range(4))
-        return {i: validate_crop(common) for i in indices}
-    return {i: validate_crop(c) for i, c in found.items()}
+        common = validate_crop(tuple(min(c[k] for c in found.values()) for k in range(4)))
+        return {i: compose_crop(refs[i].base, common) for i in indices}
+    return {i: compose_crop(refs[i].base, validate_crop(c)) for i, c in found.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -171,7 +177,10 @@ def manual_crops(
     bottom_mm: float = 0.0,
     passwords: dict[Path, str] | None = None,
 ) -> dict[int, Crop | None]:
-    """外側から各辺 mm ずつ削る。ページサイズごとに割合へ換算する（サイズがばらばらでも同じ mm になる）。"""
+    """外側から各辺 mm ずつ削る。ページサイズごとに割合へ換算する（サイズがばらばらでも同じ mm になる）。
+
+    半分に分けたページは、分けた範囲（ref.base）の外側から削る。
+    """
     passwords = passwords or {}
     if min(left_mm, top_mm, right_mm, bottom_mm) < 0:
         raise ValueError("トリミングの余白は 0 以上で指定してください")
@@ -184,11 +193,33 @@ def manual_crops(
             if doc is None:
                 doc = docs[ref.source_path] = PdfDocument(ref.source_path, password=passwords.get(ref.source_path))
             info = doc.page_info(ref.source_index)
-            out[i] = validate_crop((
-                left_mm * MM / info.width_pt, top_mm * MM / info.height_pt,
-                right_mm * MM / info.width_pt, bottom_mm * MM / info.height_pt,
-            ))
+            bl, bt, br, bb = ref.base or (0.0, 0.0, 0.0, 0.0)
+            w, h = info.width_pt * (1.0 - bl - br), info.height_pt * (1.0 - bt - bb)
+            out[i] = compose_crop(ref.base, validate_crop((
+                left_mm * MM / w, top_mm * MM / h, right_mm * MM / w, bottom_mm * MM / h,
+            )))
     finally:
         for d in docs.values():
             d.close()
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 1 ページのトリミングを他のページへ写す
+# ---------------------------------------------------------------------------
+def copy_trim(refs: Sequence[PageRef], source: int, indices: Sequence[int]) -> dict[int, Crop | None]:
+    """refs[source] の余白トリミングを、indices の各ページに同じ割合で掛ける。`PageList.set_crops()` に渡せる。
+
+    - 見た目（回転後）の上下左右で写す（回転の違うページでも、見た目の同じ辺が切られる）
+    - 半分に分けたページは、分けた範囲（ref.base）に対する割合で写す
+    - 元ページがトリミングされていなければ、対象ページのトリミングを解除する（None）
+    """
+    src = refs[source]
+    trim = src.trim
+    seen = rotate_crop(trim, src.rotation) if trim else None
+    out: dict[int, Crop | None] = {}
+    for i in indices:
+        ref = refs[i]
+        rel = rotate_crop(seen, (360 - ref.rotation) % 360) if seen else None
+        out[i] = compose_crop(ref.base, rel)
     return out

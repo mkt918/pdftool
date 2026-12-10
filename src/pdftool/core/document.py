@@ -80,6 +80,28 @@ def validate_crop(crop: Crop | None) -> Crop | None:
     return (l, t, r, b)
 
 
+def compose_crop(outer: Crop | None, inner: Crop | None) -> Crop | None:
+    """outer で切り取った範囲の中を、さらに inner（outer の範囲に対する割合）で切ったときの、ページ全体基準の余白。"""
+    if outer is None:
+        return validate_crop(inner)
+    if inner is None:
+        return validate_crop(outer)
+    L, T, R, B = outer
+    l, t, r, b = inner
+    w, h = 1.0 - L - R, 1.0 - T - B
+    return validate_crop((L + l * w, T + t * h, R + r * w, B + b * h))
+
+
+def relative_crop(outer: Crop | None, crop: Crop | None) -> Crop | None:
+    """compose_crop の逆。ページ全体基準の crop を、outer の範囲に対する割合に直す（はみ出しは 0 にする）。"""
+    if outer is None:
+        return validate_crop(crop)
+    L, T, R, B = outer
+    l, t, r, b = crop or (0.0, 0.0, 0.0, 0.0)
+    w, h = 1.0 - L - R, 1.0 - T - B
+    return validate_crop((max(0.0, (l - L) / w), max(0.0, (t - T) / h), max(0.0, (r - R) / w), max(0.0, (b - B) / h)))
+
+
 def rotate_crop(crop: Crop, rotation: int) -> Crop:
     """crop を、時計回りに rotation 度(0/90/180/270)回したページ上の余白に直す。"""
     l, t, r, b = crop

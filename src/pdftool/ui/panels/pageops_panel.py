@@ -16,7 +16,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QFileDialog,
     QGroupBox,
@@ -34,9 +37,79 @@ from pdftool.core.document import PdfEncryptedError, PdfError
 from pdftool.core.pageops import SPLIT_MODES, parse_page_spec
 from pdftool.ui.panels.base import PanelBase
 from pdftool.ui.panels.cleanup_groups import BlankPageGroup, TrimGroup
+from pdftool.ui.theme import ACCENT
 
 if TYPE_CHECKING:
     from pdftool.ui.main_window import MainWindow
+
+
+def split_mode_pixmap(mode: str, width: int = 120) -> QPixmap:
+    """「半分に分ける」の分け方を図にする。見開きを点線で 2 つに割り、読む順の番号と矢印を描く。"""
+    tb = mode == "tb"
+    height = round(width * (0.9 if tb else 0.62))
+    ratio = QApplication.instance().devicePixelRatio() if QApplication.instance() else 1.0
+    pm = QPixmap(round(width * ratio), round(height * ratio))
+    pm.setDevicePixelRatio(ratio)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    m = max(2.0, width * 0.04)
+    if tb:   # 縦長の用紙を上下に割る
+        pw = (height - 2 * m) * 0.72
+        page = QRectF((width - pw) / 2, m, pw, height - 2 * m)
+        halves = [QRectF(page.left(), page.top(), page.width(), page.height() / 2),
+                  QRectF(page.left(), page.center().y(), page.width(), page.height() / 2)]
+    else:    # 横長の見開きを左右に割る
+        page = QRectF(m, m, width - 2 * m, height - 2 * m)
+        halves = [QRectF(page.left(), page.top(), page.width() / 2, page.height()),
+                  QRectF(page.center().x(), page.top(), page.width() / 2, page.height())]
+        if mode == "rl":
+            halves.reverse()
+    p.setPen(QPen(QColor("#6b7280"), max(1.0, width / 60)))
+    p.setBrush(QColor("#ffffff"))
+    p.drawRect(page)
+    dash = QPen(QColor("#9ca3af"), max(1.0, width / 80), Qt.PenStyle.DashLine)
+    p.setPen(dash)
+    if tb:
+        p.drawLine(QPointF(page.left(), page.center().y()), QPointF(page.right(), page.center().y()))
+    else:
+        p.drawLine(QPointF(page.center().x(), page.top()), QPointF(page.center().x(), page.bottom()))
+    # 読む順の番号（1 を濃く、2 を薄く）
+    font = QFont()
+    font.setBold(True)
+    font.setPixelSize(max(8, round(min(halves[0].width(), halves[0].height()) * 0.42)))
+    p.setFont(font)
+    for k, (rect, color) in enumerate(zip(halves, (ACCENT, "#93c5fd")), start=1):
+        p.setPen(QColor(color))
+        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, str(k))
+    # 1 → 2 の矢印（番号の横・下を通る）
+    a, b = halves[0].center(), halves[1].center()
+    if tb:
+        off = page.width() * 0.32
+        a, b = QPointF(a.x() + off, a.y()), QPointF(b.x() + off, b.y())
+    else:
+        off = page.height() * 0.33
+        a, b = QPointF(a.x(), a.y() + off), QPointF(b.x(), b.y() + off)
+    pen = QPen(QColor(ACCENT), max(1.5, width / 45))
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    p.setPen(pen)
+    path = QPainterPath(a)
+    path.lineTo(b)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPath(path)
+    head = max(3.0, width * 0.06)
+    dx, dy = (b.x() - a.x()), (b.y() - a.y())
+    length = max(1e-6, (dx * dx + dy * dy) ** 0.5)
+    ux, uy = dx / length, dy / length
+    p.setBrush(QColor(ACCENT))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawPolygon(QPolygonF([
+        b + QPointF(ux * head * 0.4, uy * head * 0.4),
+        b - QPointF(ux * head, uy * head) + QPointF(-uy * head * 0.6, ux * head * 0.6),
+        b - QPointF(ux * head, uy * head) - QPointF(-uy * head * 0.6, ux * head * 0.6),
+    ]))
+    p.end()
+    return pm
 
 
 class PageOpsPanel(PanelBase):
@@ -87,11 +160,21 @@ class PageOpsPanel(PanelBase):
 
         halve_box = QGroupBox("ページを半分に分ける（見開き→2ページ）")
         halve_lay = QVBoxLayout(halve_box)
+        mode_row = QHBoxLayout()
+        self.halve_picture = QLabel()      # 選んだ分け方の図（番号 = 分けた後の並び順）
+        self.halve_picture.setToolTip("数字は、分けた後に並ぶ順番です")
+        self.halve_picture.setFixedSize(96, round(96 * 0.9))
+        self.halve_picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mode_row.addWidget(self.halve_picture)
         self.halve_mode = QComboBox()
+        self.halve_mode.setIconSize(QSize(42, 30))
         for key, label in SPLIT_MODES.items():
-            self.halve_mode.addItem(label, key)
+            self.halve_mode.addItem(QIcon(split_mode_pixmap(key, 42)), label, key)
         self.halve_mode.setToolTip("縦書き・右開きの見開きは「右→左」にすると読む順に並びます")
-        halve_lay.addWidget(self.halve_mode)
+        self.halve_mode.currentIndexChanged.connect(self._update_halve_picture)
+        mode_row.addWidget(self.halve_mode, 1)
+        halve_lay.addLayout(mode_row)
+        self._update_halve_picture()
         self.halve_selected_btn = QPushButton("選択ページを分ける")
         self.halve_selected_btn.clicked.connect(lambda: self._halve(selected=True))
         halve_lay.addWidget(self.halve_selected_btn)
@@ -181,6 +264,9 @@ class PageOpsPanel(PanelBase):
         self.status_label.setText(f"{n} ページを挿入しました")
 
     # -- 半分に分ける（PageRef のトリミングを変えるだけなので即時） ----------------
+    def _update_halve_picture(self) -> None:
+        self.halve_picture.setPixmap(split_mode_pixmap(self.halve_mode.currentData() or "lr", 96))
+
     def _halve(self, selected: bool) -> None:
         pl = self.window_.page_list
         if pl is None or len(pl) == 0:
