@@ -29,7 +29,7 @@ from pdftool.core.blank import (
     SENSITIVITY_STRICT,
     detect_blank_pages,
 )
-from pdftool.core.trim import ScanProgress, auto_crops, manual_crops
+from pdftool.core.trim import ScanProgress, auto_crops, copy_trim, manual_crops
 from pdftool.ui.widgets import SliderSpin
 
 if TYPE_CHECKING:
@@ -241,6 +241,13 @@ class TrimGroup(_ScanGroup):
         self.cancel_btn.clicked.connect(self._cancel)
         btns.addWidget(self.cancel_btn)
         lay.addLayout(btns)
+        self.copy_all_btn = QPushButton("このページのトリミングを全ページに適用")
+        self.copy_all_btn.setToolTip(
+            "選択中のページ（複数なら先頭）と同じ割合の余白を、すべてのページで切り取ります。\n"
+            "先に 1 ページを自動か手動でトリミングしてから押してください。"
+        )
+        self.copy_all_btn.clicked.connect(self._copy_to_all)
+        lay.addWidget(self.copy_all_btn)
         lay.addWidget(self.status_label)
 
         self.radio_auto.toggled.connect(self._sync_mode)
@@ -296,6 +303,7 @@ class TrimGroup(_ScanGroup):
         self.apply_btn.setEnabled(has)
         self.reset_btn.setEnabled(has)
         self.preview_btn.setEnabled(has and self.radio_auto.isChecked())
+        self.copy_all_btn.setEnabled(has and self._copy_source() is not None)
         if getattr(self, "_preview_kind", "") == "crops":
             self.clear_preview()                 # 対象ページが変わった・編集された → 古いプレビューは捨てる
             self._preview_kind = ""
@@ -303,7 +311,8 @@ class TrimGroup(_ScanGroup):
             self._update_manual_preview()
 
     def _set_running(self, running: bool) -> None:
-        for w in (self.radio_auto, self.radio_manual, self.apply_btn, self.reset_btn, self.preview_btn):
+        for w in (self.radio_auto, self.radio_manual, self.apply_btn, self.reset_btn, self.preview_btn,
+                  self.copy_all_btn):
             w.setEnabled(not running)
         self.cancel_btn.setEnabled(running)
         if running:
@@ -358,9 +367,37 @@ class TrimGroup(_ScanGroup):
         self._preview_kind = ""
         targets = self._targets()
         pl = self.window_.page_list
-        changed = {i: None for i in targets if pl is not None and pl[i].crop is not None}
+        # 半分に分けたページは、分けた範囲（ref.base）まで戻す。全体に戻すと 2 ページが同じ見開きになる
+        changed = {i: None for i in targets if pl is not None and pl[i].trim is not None}
         if not changed:
             self.status_label.setText("トリミングされているページはありません。")
             return
         self.window_.model.set_crops(changed)
         self.status_label.setText(f"{len(changed)} ページのトリミングを解除しました。")
+
+    # -- 1 ページのトリミングを全ページへ -------------------------------------------
+    def _copy_source(self) -> int | None:
+        """写し元のページ（選択の先頭）。トリミングされていなければ None。"""
+        pl = self.window_.page_list
+        rows = self.window_.view.selected_rows()
+        if pl is None or not rows or pl[rows[0]].trim is None:
+            return None
+        return rows[0]
+
+    def _copy_to_all(self) -> None:
+        pl = self.window_.page_list
+        src = self._copy_source()
+        if pl is None or src is None:
+            self.status_label.setText("先にトリミング済みのページを 1 つ選んでください。")
+            return
+        self.clear_preview()
+        self._preview_kind = ""
+        mapping = copy_trim(list(pl.pages), src, range(len(pl)))
+        try:
+            self.window_.model.set_crops(mapping)
+        except ValueError as e:
+            self.status_label.setText(f"トリミングできませんでした: {e}")
+            return
+        self.status_label.setText(
+            f"{src + 1} ページ目と同じトリミングを全 {len(pl)} ページに適用しました。Ctrl+Z で元に戻せます。"
+        )

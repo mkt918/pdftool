@@ -793,3 +793,12 @@ FinishPanel の「書き込みを含める」が `ink_marks()` を読んで保�
   `compress_targets(pdfs)` は前回の圧縮結果（`utils/naming.is_output(path, "compressed")`）を除く。`batch_compress` も除く。
 - `BatchPanel` は件数を裏で数える（古い数え直しの結果は捨てる）。
 
+
+
+## 追加: 分割後のトリミング / 全ページ適用 / 分け方の図
+- `PageRef.base: Crop | None` — 「半分に分ける」で決まった範囲（crop と同じ基準）。crop が None になる場合は base に戻る。
+  `PageRef.trim`（base に対する余白トリミング分）、`PageRef.with_trim(trim)`
+- `document.compose_crop(outer, inner)` / `relative_crop(outer, crop)` — base 内の割合とページ全体基準の相互変換
+- `PageList.set_crops`: None は「解除」。分けたページは base（分けた範囲）に戻る
+- `trim.auto_crops` / `manual_crops` は ref.base の範囲の中で検出・削る。`trim.copy_trim(refs, source, indices)` — 1 ページのトリミングを他ページへ写す
+- `TrimGroup.copy_all_btn`（「このページのトリミングを全ページに適用」）、`PageOpsPanel.halve_picture` / `split_mode_pixmap(mode, width)`（分け方の図）

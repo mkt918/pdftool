@@ -85,3 +85,98 @@ def test_panel_halve_all(win, tmp_path: Path):
     assert len(win.page_list) == 4
     assert win.model.rowCount() == 4
     assert "分けました" in panel.status_label.text()
+
+
+# ---------------------------------------------------------------------------
+# 分けた後のトリミング・解除（分けた範囲は base に覚え、その中で動く）
+# ---------------------------------------------------------------------------
+def test_reset_trim_after_split_keeps_halves(tmp_path: Path):
+    from pdftool.core.trim import copy_trim
+
+    src = _two_color_pdf(tmp_path / "色.pdf")
+    pl = PageList.from_pdf(src)
+    pl.split_pages([0], "lr")
+    left, right = pl[0], pl[1]
+    assert left.crop != right.crop
+    # 余白トリミングを掛けて解除 → 分けた範囲に戻る（見開き全体や、同じページ 2 枚にならない）
+    pl.set_crops({0: (0.1, 0.1, 0.6, 0.1), 1: (0.6, 0.1, 0.1, 0.1)})
+    assert pl[0].trim is not None
+    pl.set_crops({0: None, 1: None})
+    assert pl[0].crop == left.crop and pl[1].crop == right.crop
+    assert pl[0].crop != pl[1].crop
+
+
+def test_trim_then_split_then_reset(tmp_path: Path):
+    src = _two_color_pdf(tmp_path / "色.pdf")
+    pl = PageList.from_pdf(src)
+    pl.set_crops({0: (0.1, 0.0, 0.1, 0.0)})
+    pl.split_pages([0], "lr")
+    assert pl[0].crop == pytest.approx((0.1, 0.0, 0.5, 0.0))
+    pl.set_crops({0: None, 1: None})
+    assert pl[0].crop == pytest.approx((0.1, 0.0, 0.5, 0.0))     # 分けた範囲に戻る
+    assert pl[1].crop == pytest.approx((0.5, 0.0, 0.1, 0.0))
+
+
+def test_auto_and_manual_crop_after_split_stay_inside_half(tmp_path: Path):
+    from pdftool.core.trim import auto_crops, manual_crops
+
+    src = _two_color_pdf(tmp_path / "色.pdf")
+    pl = PageList.from_pdf(src)
+    pl.split_pages([0], "lr")
+    refs = list(pl.pages)
+    m = manual_crops(refs, [0, 1], left_mm=10)
+    assert m[0][0] > 0 and m[0][2] == pytest.approx(0.5)          # 左半分のまま、左だけ削る
+    assert m[1][0] > 0.5 and m[1][2] == 0.0
+    a = auto_crops(refs, [0, 1], pad_mm=0)
+    assert a[0][2] >= 0.5 - 1e-6 and a[1][0] >= 0.5 - 1e-6        # 半分の外へ広がらない
+    pl.set_crops(m)
+    assert len(pl) == 2 and pl[0].crop != pl[1].crop
+
+
+def test_copy_trim_to_all_pages(tmp_path: Path):
+    from pdftool.core.trim import copy_trim
+
+    src = make_blank_pdf(tmp_path / "a.pdf", pages=3)
+    pl = PageList.from_pdf(src)
+    pl.set_crops({0: (0.1, 0.2, 0.3, 0.0)})
+    pl.rotate([2], 90)
+    out = copy_trim(list(pl.pages), 0, range(3))
+    pl.set_crops(out)
+    assert pl[1].crop == pytest.approx((0.1, 0.2, 0.3, 0.0))
+    # 回転したページでも、見た目の同じ辺が切られる
+    assert pl[2].trim is not None and len(pl) == 3
+    from pdftool.core.document import rotate_crop
+    assert rotate_crop(pl[2].crop, 90) == pytest.approx((0.1, 0.2, 0.3, 0.0))
+
+
+def test_copy_trim_after_split_uses_each_half(tmp_path: Path):
+    from pdftool.core.trim import copy_trim
+
+    src = _two_color_pdf(tmp_path / "色.pdf")
+    pl = PageList.from_pdf(src)
+    pl.split_pages([0], "lr")
+    pl.set_crops({0: (0.05, 0.1, 0.5 + 0.05, 0.1)})                 # 左半分の中で、周囲を少し削る
+    pl.set_crops(copy_trim(list(pl.pages), 0, [0, 1]))
+    assert pl[0].crop != pl[1].crop
+    assert pl[1].crop[0] > 0.5                                       # 右半分の範囲内
+
+
+def test_panel_copy_trim_to_all_and_mode_picture(win, tmp_path: Path):
+    src = make_blank_pdf(tmp_path / "a.pdf", pages=3)
+    win.open_files([src])
+    assert wait_until(lambda: win.page_list is not None and len(win.page_list) == 3)
+    panel = win.panels[2]
+    g = panel.trim_group
+    assert not g.copy_all_btn.isEnabled()                      # トリミング済みのページを選ぶまでは押せない
+    win.model.set_crops({0: (0.1, 0.1, 0.1, 0.1)})
+    win.view.select_rows([0])
+    assert g.copy_all_btn.isEnabled()
+    g.copy_all_btn.click()
+    assert all(r.crop == pytest.approx((0.1, 0.1, 0.1, 0.1)) for r in win.page_list.pages)
+    win.act_undo.trigger()
+    assert [r.crop is None for r in win.page_list.pages] == [False, True, True]
+    # 分け方の図: 3 通りとも描け、選択に合わせて切り替わる
+    for i in range(panel.halve_mode.count()):
+        panel.halve_mode.setCurrentIndex(i)
+        assert not panel.halve_picture.pixmap().isNull()
+        assert not panel.halve_mode.itemIcon(i).isNull()

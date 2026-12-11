@@ -42,7 +42,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from pdftool.core.document import PdfDocument, rotate_crop, validate_crop
+from pdftool.core.document import PdfDocument, relative_crop, rotate_crop, validate_crop
 from pdftool.core.images import is_image
 from pdftool.core.pageops import PageList, PageRef
 from pdftool.utils.worker import ThumbnailWorker, ThumbRequest
@@ -143,7 +143,7 @@ class ThumbnailModel(QAbstractListModel):
             return str(row + 1)
         if role == Qt.ItemDataRole.DecorationRole:
             pm = self._pixmap_for(ref)
-            if self._trim_preview is not None and row in self._trim_rows and ref.crop is None:
+            if self._trim_preview is not None and row in self._trim_rows and ref.trim is None:
                 pm = self._with_trim_overlay(pm, row, ref)
             return pm
         if role == Qt.ItemDataRole.ToolTipRole:
@@ -197,14 +197,18 @@ class ThumbnailModel(QAbstractListModel):
     def _preview_crop(self, row: int, ref: PageRef):
         kind, data = self._trim_preview
         try:
+            # サムネイルは分けた範囲（ref.base）で描いているので、その範囲に対する割合で重ねる
             if kind == "crops":
-                return validate_crop(data.get(row))
+                c = data.get(row)
+                return relative_crop(ref.base, c) if c is not None else None
             size = self._base_size(ref)
             if size is None:
                 return None
+            bl, bt, br, bb = ref.base or (0.0, 0.0, 0.0, 0.0)
+            w, h = size[0] * (1.0 - bl - br), size[1] * (1.0 - bt - bb)
             mm = 72.0 / 25.4
             l, t, r, b = data
-            return validate_crop((l * mm / size[0], t * mm / size[1], r * mm / size[0], b * mm / size[1]))
+            return validate_crop((l * mm / w, t * mm / h, r * mm / w, b * mm / h))
         except ValueError:
             return None
 

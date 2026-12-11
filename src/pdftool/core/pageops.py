@@ -34,6 +34,8 @@ from pdftool.core.document import (
     PdfDocument,
     PdfEncryptedError,
     PdfError,
+    compose_crop,
+    relative_crop,
     rotate_crop,
     validate_crop,
 )
@@ -52,15 +54,31 @@ class PageRef:
     source_index: int   # 元 PDF 内でのページ番号（0 始まり）
     rotation: int = 0   # 追加の累積回転 0/90/180/270（元の /Rotate には含まれない）
     crop: Crop | None = None  # トリミング余白 (左,上,右,下)=ページ幅/高さ比。回転前の見た目が基準
+    # 「半分に分ける」で決まったこのページの範囲（crop と同じ基準）。余白トリミングはこの範囲の中で行い、
+    # トリミングの解除はこの範囲に戻す（None に戻すと、分けた 2 ページが同じ見開き全体に戻ってしまうため）
+    base: Crop | None = None
 
     def __post_init__(self):
         if self.rotation % 90 != 0:
             raise ValueError("rotation は 90 度単位")
         object.__setattr__(self, "rotation", self.rotation % 360)
-        object.__setattr__(self, "crop", validate_crop(self.crop))
+        object.__setattr__(self, "base", validate_crop(self.base))
+        crop = validate_crop(self.crop)
+        if crop is None and self.base is not None:
+            crop = self.base
+        object.__setattr__(self, "crop", crop)
 
     def rotated(self, delta: int) -> "PageRef":
         return replace(self, rotation=(self.rotation + delta) % 360)
+
+    @property
+    def trim(self) -> Crop | None:
+        """余白トリミングだけの分（base の範囲に対する割合）。トリミングしていなければ None。"""
+        return relative_crop(self.base, self.crop)
+
+    def with_trim(self, trim: Crop | None) -> "PageRef":
+        """base の範囲に対する割合 trim でトリミングし直した PageRef（None で解除＝base に戻す）。"""
+        return replace(self, crop=compose_crop(self.base, trim))
 
 
 SPLIT_MODES = {"lr": "左右（左→右）", "rl": "左右（右→左）", "tb": "上下（上→下）"}
@@ -273,13 +291,16 @@ class PageList:
         self._commit(rest[:insert_at] + moving + rest[insert_at:])
 
     def set_crops(self, mapping: dict[int, Crop | None]) -> None:
-        """ページごとにトリミング余白を設定する（None で解除）。1 回の Undo で戻せる。"""
+        """ページごとにトリミング余白（ページ全体基準）を設定する。1 回の Undo で戻せる。
+
+        None は解除。半分に分けたページは、分けた範囲（PageRef.base）に戻す。
+        """
         n = len(self._pages)
         for i in mapping:
             if not 0 <= i < n:
                 raise IndexError(f"ページ番号が範囲外です: {i} (0..{n - 1})")
         self._commit(
-            replace(r, crop=validate_crop(mapping[i])) if i in mapping else r
+            replace(r, crop=validate_crop(mapping[i]) or r.base) if i in mapping else r
             for i, r in enumerate(self._pages)
         )
 
@@ -289,6 +310,7 @@ class PageList:
         mode: "lr"=左→右、"rl"=右→左（縦書き・右開き）、"tb"=上→下。
         元ページを複製するのではなく、同じページを半分ずつトリミングした PageRef 2 つに置き換える。
         既にトリミング済みなら、残っている範囲を半分にする。増えたページ数を返す。
+        分けた範囲は PageRef.base に覚え、その後の余白トリミング・解除はその範囲の中で行う。
         """
         if mode not in SPLIT_MODES:
             raise ValueError(f"不明な分割方法です: {mode}")
@@ -296,7 +318,7 @@ class PageList:
         out: list[PageRef] = []
         for i, r in enumerate(self._pages):
             if i in idx:
-                out.extend(replace(r, crop=c) for c in split_crops(r.crop, r.rotation, mode))
+                out.extend(replace(r, crop=c, base=c) for c in split_crops(r.crop, r.rotation, mode))
             else:
                 out.append(r)
         self._commit(out)
