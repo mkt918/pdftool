@@ -20,6 +20,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QGroupBox,
@@ -28,13 +29,13 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
-    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
 from pdftool.core.document import PdfEncryptedError, PdfError
 from pdftool.core.pageops import SPLIT_MODES, parse_page_spec
+from pdftool.ui import overlay
 from pdftool.ui.panels.base import PanelBase
 from pdftool.ui.panels.cleanup_groups import BlankPageGroup, TrimGroup
 from pdftool.ui.theme import ACCENT
@@ -115,19 +116,12 @@ def split_mode_pixmap(mode: str, width: int = 120) -> QPixmap:
 class PageOpsPanel(PanelBase):
     title = "ページ操作"
 
-    def __init__(self, window: "MainWindow", parent=None):
+    def __init__(self, window: "MainWindow", parent=None, *, scroll: bool = True):
         super().__init__(window, parent)
         self._split_running = False
+        self._active = True       # このパネルのあるタブが表示中か（サムネイルへの重ね表示の出し入れに使う）
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        outer.addWidget(scroll)
-        body = QWidget()
-        scroll.setWidget(body)
-        lay = QVBoxLayout(body)
+        lay = self._body_layout(scroll)
 
         select_box = QGroupBox("範囲指定で選択")
         select_lay = QHBoxLayout(select_box)
@@ -172,9 +166,15 @@ class PageOpsPanel(PanelBase):
             self.halve_mode.addItem(QIcon(split_mode_pixmap(key, 42)), label, key)
         self.halve_mode.setToolTip("縦書き・右開きの見開きは「右→左」にすると読む順に並びます")
         self.halve_mode.currentIndexChanged.connect(self._update_halve_picture)
+        self.halve_mode.currentIndexChanged.connect(self._refresh_overlay)
         mode_row.addWidget(self.halve_mode, 1)
         halve_lay.addLayout(mode_row)
         self._update_halve_picture()
+        self.halve_preview_check = QCheckBox("分割線を、分ける対象のサムネイルに表示する")
+        self.halve_preview_check.setToolTip("選んだ方向の分割線と、分けた後の並び順（1・2）を重ねて見せます。")
+        self.halve_preview_check.setChecked(True)
+        self.halve_preview_check.toggled.connect(self._refresh_overlay)
+        halve_lay.addWidget(self.halve_preview_check)
         self.halve_selected_btn = QPushButton("選択ページを分ける")
         self.halve_selected_btn.clicked.connect(lambda: self._halve(selected=True))
         halve_lay.addWidget(self.halve_selected_btn)
@@ -200,11 +200,28 @@ class PageOpsPanel(PanelBase):
         self._update_enabled()
         self.blank_group.refresh()
         self.trim_group.refresh()
+        self._refresh_overlay()
 
     def on_selection_changed(self, rows: list[int]) -> None:
         self._update_enabled()
         self.blank_group.refresh()
         self.trim_group.refresh()
+        self._refresh_overlay()
+
+    def on_activated(self, active: bool) -> None:
+        self._active = active
+        self._refresh_overlay()
+
+    def _refresh_overlay(self, *_args) -> None:
+        """分ける対象（選択中のページ。選んでいなければ全ページ）に、分割線と分けた後の並び順を重ねる。"""
+        model = self.window_.model
+        pl = self.window_.page_list
+        if not (self._active and pl is not None and len(pl) and self.halve_preview_check.isChecked()):
+            model.set_decorator("halve", None)
+            return
+        rows = set(self.window_.view.selected_rows()) or set(range(len(pl)))
+        mode = self.halve_mode.currentData()
+        model.set_decorator("halve", lambda row, ref, pm, _w: overlay.paint_split_lines(pm, mode) if row in rows else pm)
 
     def _update_enabled(self) -> None:
         pl = self.window_.page_list

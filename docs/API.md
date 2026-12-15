@@ -802,3 +802,12 @@ FinishPanel の「書き込みを含める」が `ink_marks()` を読んで保�
 - `PageList.set_crops`: None は「解除」。分けたページは base（分けた範囲）に戻る
 - `trim.auto_crops` / `manual_crops` は ref.base の範囲の中で検出・削る。`trim.copy_trim(refs, source, indices)` — 1 ページのトリミングを他ページへ写す
 - `TrimGroup.copy_all_btn`（「このページのトリミングを全ページに適用」）、`PageOpsPanel.halve_picture` / `split_mode_pixmap(mode, width)`（分け方の図）
+
+## 追加: ページ編集タブ（ページ操作＋仕上げの統合）と重ね表示
+- タブは「画像書き出し / 圧縮 / ページ編集 / バッチ」。`MainWindow.page_edit`（`PageEditPanel`）が `PageOpsPanel`・`FinishPanel` を 1 つのスクロール画面に入れる。
+  `MainWindow.panels` には従来どおり 5 つのパネルが並び（フックはそれぞれへ直接届く）、タブに載るのは `page_edit`。
+  パネルを開くときは `MainWindow.show_panel(panel)`（中のパネルでも、それのあるタブを開く）。
+- `PanelBase.on_activated(active)` — そのパネルのタブが表示中か。重ね表示の出し入れに使う。`PanelBase._body_layout(scroll)`
+- `ThumbnailModel.set_decorator(name, fn|None)` — `fn(row, ref, pixmap, page_w_pt) -> pixmap`。`has_decorator(name)`、`visible_page_width_pt(ref)`
+- `ui/overlay.py`: `paint_stamps` / `paint_split_lines` / `paint_sheet_badge`。ページ番号・透かし・ラベル（`FinishPanel`）、
+  面付けの用紙番号札（同）、半分に分ける分割線（`PageOpsPanel.halve_preview_check`）を、設定を動かすたびにサムネイルへ重ねる。

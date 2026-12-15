@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 from PySide6.QtCore import (
     QAbstractListModel,
@@ -85,6 +85,10 @@ class ThumbnailModel(QAbstractListModel):
         self._trim_rows: set[int] = set()
         self._page_sizes: dict[Path, list[tuple[float, float]]] = {}
         self._overlay_cache: dict[tuple, QPixmap] = {}
+        # 設定中の変化の重ね表示（名前 → 描く関数 (行, ref, pixmap, ページ幅pt) -> pixmap。パネルが出し入れする）
+        self._decorators: dict[str, Callable] = {}
+        self._deco_version = 0
+        self._deco_cache: dict[tuple, QPixmap] = {}
         worker.ready.connect(self._on_ready)
         worker.failed.connect(self._on_failed)
 
@@ -99,6 +103,8 @@ class ThumbnailModel(QAbstractListModel):
         self._pending.clear()
         self._failed.clear()
         self._trim_preview = None
+        self._decorators.clear()
+        self._deco_cache.clear()
         self._worker.clear_queue()
         self.endResetModel()
         self.page_list_changed.emit()
@@ -145,6 +151,8 @@ class ThumbnailModel(QAbstractListModel):
             pm = self._pixmap_for(ref)
             if self._trim_preview is not None and row in self._trim_rows and ref.trim is None:
                 pm = self._with_trim_overlay(pm, row, ref)
+            if self._decorators and not pm.isNull() and pm.cacheKey() != self._placeholder.cacheKey():
+                pm = self._decorated(pm, row, ref)
             return pm
         if role == Qt.ItemDataRole.ToolTipRole:
             tip = f"{row + 1} ページ目\n{ref.source_path.name} の {ref.source_index + 1} ページ"
@@ -169,6 +177,44 @@ class ThumbnailModel(QAbstractListModel):
             self._pending.add(key)
             self._worker.request(ThumbRequest(key, ref.source_path, ref.source_index, ref.rotation, self._width, ref.crop))
         return self._placeholder
+
+    # -- 設定中の変化の重ね表示（ページ番号・透かし・分割線など） -----------------------
+    def set_decorator(self, name: str, fn: Callable | None) -> None:
+        """name の重ね表示を設定/解除する。fn(row, ref, pixmap, page_w_pt) -> pixmap。選択は変えず見た目だけ更新する。"""
+        if fn is None:
+            if self._decorators.pop(name, None) is None:
+                return
+        else:
+            self._decorators[name] = fn
+        self._deco_version += 1
+        self._deco_cache.clear()
+        if self.rowCount():
+            self.dataChanged.emit(self.index(0), self.index(self.rowCount() - 1), [Qt.ItemDataRole.DecorationRole])
+
+    def has_decorator(self, name: str) -> bool:
+        return name in self._decorators
+
+    def visible_page_width_pt(self, ref: PageRef) -> float:
+        """回転・トリミング後の、見た目のページ幅（pt）。分からなければ 0。"""
+        size = self._base_size(ref)
+        if size is None:
+            return 0.0
+        bw, bh = (size[1], size[0]) if ref.rotation % 180 else size
+        crop = rotate_crop(ref.crop, ref.rotation) if ref.crop else (0.0, 0.0, 0.0, 0.0)
+        return bw * (1.0 - crop[0] - crop[2])
+
+    def _decorated(self, pm: QPixmap, row: int, ref: PageRef) -> QPixmap:
+        key = (pm.cacheKey(), self._deco_version, row, len(self._page_list))
+        hit = self._deco_cache.get(key)
+        if hit is not None:
+            return hit
+        out, width_pt = pm, self.visible_page_width_pt(ref)
+        for fn in self._decorators.values():
+            out = fn(row, ref, out, width_pt)
+        if len(self._deco_cache) > 400:
+            self._deco_cache.clear()
+        self._deco_cache[key] = out
+        return out
 
     # -- 余白トリミングのプレビュー ---------------------------------------------------
     def set_trim_preview(self, spec: tuple | None, rows: Iterable[int] = ()) -> None:
@@ -263,6 +309,7 @@ class ThumbnailModel(QAbstractListModel):
 
     def _reset(self) -> None:
         self._trim_preview = None          # 行番号がずれるのでプレビューは解除
+        self._deco_cache.clear()
         self.beginResetModel()
         self.endResetModel()
         self._after_change()
