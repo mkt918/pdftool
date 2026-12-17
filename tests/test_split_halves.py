@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from PySide6.QtCore import Qt
+
 import pytest
 from PIL import Image
 from pypdf import PdfReader
@@ -180,3 +182,54 @@ def test_panel_copy_trim_to_all_and_mode_picture(win, tmp_path: Path):
         panel.halve_mode.setCurrentIndex(i)
         assert not panel.halve_picture.pixmap().isNull()
         assert not panel.halve_mode.itemIcon(i).isNull()
+
+
+# ---------------------------------------------------------------------------
+# 統合（ページ編集タブ）とサムネイルへの重ね表示
+# ---------------------------------------------------------------------------
+def test_pageops_and_finish_are_one_tab(win, tmp_path: Path):
+    titles = [win.tabs.tabText(i) for i in range(win.tabs.count())]
+    assert "ページ編集" in titles and "ページ操作" not in titles and "仕上げ" not in titles
+    pageops, finish = win.panels[2], win.panels[3]
+    assert win.tabs.indexOf(win.page_edit) >= 0
+    win.show_panel(finish)                                    # 中のパネルを指定しても、そのタブが開く
+    assert win.tabs.currentWidget() is win.page_edit
+    assert pageops.isAncestorOf(pageops.halve_mode) and win.page_edit.isAncestorOf(finish)
+
+
+def test_thumbnail_overlays_follow_settings_and_tab(win, tmp_path: Path):
+    src = make_blank_pdf(tmp_path / "a.pdf", pages=3, width=1190.55, height=841.89)
+    win.open_files([src])
+    assert wait_until(lambda: win.page_list is not None and len(win.page_list) == 3)
+    pageops, finish = win.panels[2], win.panels[3]
+    win.show_panel(pageops)
+    assert win.model.has_decorator("halve") and not win.model.has_decorator("finish")
+    pageops.halve_preview_check.setChecked(False)
+    assert not win.model.has_decorator("halve")
+    pageops.halve_preview_check.setChecked(True)
+    finish.num_box.setChecked(True)                           # ページ番号を入れる → 重ね表示が出る
+    assert win.model.has_decorator("finish")
+    pm = win.model.data(win.model.index(0), Qt.ItemDataRole.DecorationRole)
+    assert not pm.isNull()
+    finish.wm_box.setChecked(True)
+    finish.wm_text.setText("")                                # 入力の途中でも落ちない（透かしだけ出さない）
+    assert win.model.has_decorator("finish")
+    win.tabs.setCurrentIndex(0)                               # 別のタブに移ると、重ね表示は消える
+    assert not win.model.has_decorator("halve") and not win.model.has_decorator("finish")
+    win.show_panel(finish)
+    assert win.model.has_decorator("finish")
+
+
+def test_overlay_painters_return_same_size(tmp_path: Path):
+    from PySide6.QtGui import QPixmap
+
+    from pdftool.core.stamp import label_stamp, page_number_stamp, watermark_stamp
+    from pdftool.ui import overlay
+
+    pm = QPixmap(240, 170)
+    pm.fill(Qt.GlobalColor.white)
+    st = [page_number_stamp("{n}/{total}"), watermark_stamp("X"), label_stamp("Y")]
+    for out in (overlay.paint_stamps(pm, st, 1, 3, 1190.0), overlay.paint_split_lines(pm, "rl"),
+                overlay.paint_split_lines(pm, "tb"), overlay.paint_sheet_badge(pm, 1, 2, 4)):
+        assert out.size() == pm.size() and out.toImage() != pm.toImage()
+    assert overlay.paint_stamps(pm, st, 0, 3, 0.0) is pm      # ページ幅が分からなければ何も描かない

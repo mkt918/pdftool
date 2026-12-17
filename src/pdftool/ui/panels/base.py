@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QScrollArea, QVBoxLayout, QWidget
 
 if TYPE_CHECKING:
     from pdftool.ui.main_window import MainWindow
@@ -35,6 +35,25 @@ class PanelBase(QWidget):
 
     def on_ink_changed(self) -> None:
         """ビューアの書き込み（ペン・蛍光ペン）が増減したとき。"""
+
+    def on_activated(self, active: bool) -> None:
+        """このパネルのあるタブが表示された／別のタブに移ったとき（サムネイルへの重ね表示の出し入れ用）。"""
+
+    def _body_layout(self, scroll: bool) -> QVBoxLayout:
+        """中身を並べるレイアウトを返す。scroll=True なら自前のスクロール領域に、False なら親（まとめ画面）に任せる。"""
+        if not scroll:
+            lay = QVBoxLayout(self)
+            lay.setContentsMargins(0, 0, 0, 0)
+            return lay
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QScrollArea.Shape.NoFrame)
+        outer.addWidget(area)
+        body = QWidget()
+        area.setWidget(body)
+        return QVBoxLayout(body)
 
 
 class PlaceholderPanel(PanelBase):

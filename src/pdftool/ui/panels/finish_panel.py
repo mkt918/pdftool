@@ -26,7 +26,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -46,6 +45,7 @@ from pdftool.core.stamp import (
     page_number_stamp,
     watermark_stamp,
 )
+from pdftool.ui import overlay
 from pdftool.ui.panels.base import PanelBase
 from pdftool.ui.preview_dialog import PagePreviewDialog
 from pdftool.ui.redact_dialog import RedactDialog
@@ -126,8 +126,9 @@ def render_preview(
 class FinishPanel(PanelBase):
     title = "仕上げ"
 
-    def __init__(self, window: "MainWindow", parent: QWidget | None = None):
+    def __init__(self, window: "MainWindow", parent: QWidget | None = None, *, scroll: bool = True):
         super().__init__(window, parent)
+        self._active = True       # このパネルのあるタブが表示中か（サムネイルへの重ね表示の出し入れに使う）
         self._worker = None
         self._last_output: Path | None = None
         self._saving_inks = False
@@ -136,15 +137,7 @@ class FinishPanel(PanelBase):
         self._saving_marks: dict = {}          # いま保存している墨消しの指定
         self._saved_marks: dict = {}           # 保存し終えた墨消しの指定（閉じるときの確認に使う）
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        outer.addWidget(scroll)
-        body = QWidget()
-        scroll.setWidget(body)
-        lay = QVBoxLayout(body)
+        lay = self._body_layout(scroll)
 
         intro = QLabel(
             "ページ番号・透かし・ラベルの追加や墨消し、2in1/4in1の面付けをして、新しい PDF として保存します。"
@@ -188,7 +181,48 @@ class FinishPanel(PanelBase):
         self.open_folder_btn.clicked.connect(self._open_output_folder)
         lay.addWidget(self.open_folder_btn)
         lay.addStretch(1)
+        self._connect_overlay()
         self._update_state()
+
+    # -- サムネイルへの重ね表示（設定を動かすたびに、仕上がりの位置・大きさを見せる） -------------
+    def _connect_overlay(self) -> None:
+        for box in (self.num_box, self.wm_box, self.lb_box, self.im_box):
+            box.toggled.connect(self._refresh_overlay)
+        for w in (self.num_fmt, self.num_pos, self.wm_color, self.lb_pos, self.lb_color, self.im_layout):
+            sig = getattr(w, "currentIndexChanged", None)
+            sig.connect(self._refresh_overlay)
+        self.num_fmt.editTextChanged.connect(self._refresh_overlay)
+        for w in (self.num_size, self.num_start, self.num_skip, self.wm_size, self.wm_opacity,
+                  self.wm_angle, self.lb_size):
+            w.valueChanged.connect(self._refresh_overlay)
+        for w in (self.wm_text, self.lb_text):
+            w.textChanged.connect(self._refresh_overlay)
+        self.lb_border.toggled.connect(self._refresh_overlay)
+
+    def on_activated(self, active: bool) -> None:
+        self._active = active
+        self._refresh_overlay()
+
+    def _refresh_overlay(self, *_args) -> None:
+        model = self.window_.model
+        if not self._active or self.window_.page_list is None:
+            model.set_decorator("finish", None)
+            return
+        stamps = self._collect_stamps(lenient=True)      # 入力の途中（文字が空など）のスタンプは出さないだけ
+        impose = self._collect_impose()
+        if not stamps and impose is None:
+            model.set_decorator("finish", None)
+            return
+
+        def decorate(row, ref, pm, width_pt):
+            total = len(model.page_list)
+            out = overlay.paint_stamps(pm, stamps, row, total, width_pt) if stamps else pm
+            if impose is not None:
+                out = overlay.paint_sheet_badge(out, row // impose.per_sheet + 1, row % impose.per_sheet + 1,
+                                                impose.per_sheet)
+            return out
+
+        model.set_decorator("finish", decorate)
 
     # -- 構築 ---------------------------------------------------------------
     @staticmethod
@@ -329,30 +363,36 @@ class FinishPanel(PanelBase):
         return self.im_box
 
     # -- 設定の取り出し ------------------------------------------------------
-    def _collect_stamps(self) -> list[TextStamp]:
+    def _collect_stamps(self, lenient: bool = False) -> list[TextStamp]:
+        """lenient=True なら、入力の途中（文字が空など）のスタンプは飛ばす（重ね表示用）。保存時は ValueError。"""
         stamps: list[TextStamp] = []
+
+        def need(text: str, message: str) -> bool:
+            if text:
+                return True
+            if lenient:
+                return False
+            raise ValueError(message)
+
         if self.num_box.isChecked():
             fmt = self.num_fmt.currentText().strip()
-            if not fmt:
-                raise ValueError("ページ番号の書式が空です（例: {n}）")
-            stamps.append(page_number_stamp(
-                fmt, self.num_pos.currentData(), self.num_size.value(),
-                start=self.num_start.value(), skip_first=self.num_skip.value(),
-            ))
+            if need(fmt, "ページ番号の書式が空です（例: {n}）"):
+                stamps.append(page_number_stamp(
+                    fmt, self.num_pos.currentData(), self.num_size.value(),
+                    start=self.num_start.value(), skip_first=self.num_skip.value(),
+                ))
         if self.wm_box.isChecked():
             text = self.wm_text.text().strip()
-            if not text:
-                raise ValueError("透かしの文字が空です")
-            stamps.append(watermark_stamp(
-                text, self.wm_size.value(), self.wm_opacity.value() / 100.0,
-                float(self.wm_angle.value()), self.wm_color.currentData(),
-            ))
+            if need(text, "透かしの文字が空です"):
+                stamps.append(watermark_stamp(
+                    text, self.wm_size.value(), self.wm_opacity.value() / 100.0,
+                    float(self.wm_angle.value()), self.wm_color.currentData(),
+                ))
         if self.lb_box.isChecked():
             text = self.lb_text.text().strip()
-            if not text:
-                raise ValueError("ラベルの文字が空です")
-            st = label_stamp(text, self.lb_pos.currentData(), self.lb_size.value(), self.lb_color.currentData())
-            stamps.append(replace(st, border=self.lb_border.isChecked()))
+            if need(text, "ラベルの文字が空です"):
+                st = label_stamp(text, self.lb_pos.currentData(), self.lb_size.value(), self.lb_color.currentData())
+                stamps.append(replace(st, border=self.lb_border.isChecked()))
         return stamps
 
     def _collect_impose(self) -> ImposeSpec | None:
@@ -447,6 +487,7 @@ class FinishPanel(PanelBase):
     # -- 状態 ---------------------------------------------------------------
     def on_document_changed(self) -> None:
         self._update_state()
+        self._refresh_overlay()
 
     def on_ink_changed(self) -> None:
         self._update_state()

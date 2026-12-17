@@ -48,6 +48,7 @@ from pdftool.ui.panels.batch_panel import BatchPanel
 from pdftool.ui.panels.compress_panel import CompressPanel
 from pdftool.ui.panels.export_panel import ExportPanel
 from pdftool.ui.panels.finish_panel import FinishPanel
+from pdftool.ui.panels.page_edit_panel import PageEditPanel
 from pdftool.ui.panels.pageops_panel import PageOpsPanel
 from pdftool.ui.viewer import ViewerWidget
 from pdftool.ui.thumbnail_view import THUMB_SIZES, ThumbnailModel, ThumbnailView
@@ -99,8 +100,17 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.setMinimumWidth(400)       # これより狭いと、パネルの文字やボタンが右で切れる
         self.panels: list[PanelBase] = []
-        for panel_cls in (ExportPanel, CompressPanel, PageOpsPanel, FinishPanel, BatchPanel):
-            self._add_panel(panel_cls(self))
+        export, compress, pageops, finish, batch = (
+            cls(self, **kw) for cls, kw in (
+                (ExportPanel, {}), (CompressPanel, {}), (PageOpsPanel, {"scroll": False}),
+                (FinishPanel, {"scroll": False}), (BatchPanel, {}),
+            ))
+        # ページ操作と仕上げは 1 つの「ページ編集」タブにまとめる（フックは panels の各パネルへ直接送る）
+        self.page_edit = PageEditPanel(self, pageops, finish)
+        for panel in (export, compress, pageops, finish, batch):
+            self.panels.append(panel)
+        for tab in (export, compress, self.page_edit, batch):
+            self.tabs.addTab(tab, tab.title)
 
         # 左: サムネイル一覧 / ビューア の切り替え
         self.viewer = ViewerWidget(self._request_viewer_image)
@@ -136,9 +146,13 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # 構築
     # ------------------------------------------------------------------
-    def _add_panel(self, panel: PanelBase) -> None:
-        self.panels.append(panel)
-        self.tabs.addTab(panel, panel.title)
+    def show_panel(self, panel: PanelBase) -> None:
+        """panel のあるタブを表示する（ページ操作・仕上げは「ページ編集」タブの中にある）。"""
+        w: QWidget | None = panel
+        while w is not None and self.tabs.indexOf(w) < 0:
+            w = w.parentWidget()
+        if w is not None:
+            self.tabs.setCurrentWidget(w)
 
     def _build_toolbar(self) -> None:
         tb = QToolBar("メイン")
@@ -558,7 +572,7 @@ class MainWindow(QMainWindow):
         if panel is None:
             return
         self.act_side.setChecked(True)
-        self.tabs.setCurrentWidget(panel)
+        self.show_panel(panel)
         panel.ink_box.setChecked(True)
 
     def _confirm(self, title: str, text: str, ok_label: str) -> bool:
@@ -701,7 +715,13 @@ class MainWindow(QMainWindow):
 
     def _on_tab_changed(self, index: int) -> None:
         # 画像書き出しタブでは、クリックしたページにチェックマークを付けて選択を保つ
-        self.view.set_check_mode(isinstance(self.tabs.widget(index), ExportPanel))
+        tab = self.tabs.widget(index)
+        self.view.set_check_mode(isinstance(tab, ExportPanel))
+        for p in self.panels:       # サムネイルへの重ね表示は、そのパネルのタブが表示中のときだけ出す
+            w = p
+            while w is not None and w is not tab:
+                w = w.parentWidget()
+            p.on_activated(w is tab)
 
     # ------------------------------------------------------------------
     # ワーカー起動口（パネルから使う）

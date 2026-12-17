@@ -186,7 +186,7 @@ def test_save_with_ink_via_finish_panel(win, tmp_path: Path, monkeypatch):
     panel = win.panels[3]
     assert "1 ページ・1 本" in panel.ink_label.text()
     vw.ink_bar.save_btn.click()                            # 仕上げタブへ。書き込みの項目がオンになる
-    assert win.tabs.currentWidget() is panel and panel.ink_box.isChecked()
+    assert win.tabs.currentWidget() is win.page_edit and panel.ink_box.isChecked()
     panel.run_btn.click()
     assert wait_until(lambda: "保存しました" in panel.status_label.text())
     out = panel._last_output
