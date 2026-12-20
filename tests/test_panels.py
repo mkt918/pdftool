@@ -395,7 +395,7 @@ def test_finish_panel_page_numbers_saved_next_to_source(win: MainWindow, tmp_pat
     from pdftool.core.document import PdfDocument
 
     panel = finish_panel(win)
-    win.tabs.setCurrentWidget(panel)
+    win.tabs.setCurrentWidget(win.page_edit)  # 仕上げは「ページ編集」タブの中にあるので、そのタブを表示する
     win.open_pdf(make_image_pdf(tmp_path / "資料.pdf", pages=3))
     win.model.remove_pages([0])                                   # 編集後の状態（2ページ）が出力される
     panel.num_box.setChecked(True)
