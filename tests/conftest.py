@@ -113,6 +113,10 @@ def win(app, tmp_path: Path):
 
     w = MainWindow()
     w._confirm_discard = lambda *_: True  # モーダルは offscreen で固まるので潰す
+    from pdftool.ui.drop_dialog import DropChoice
+
+    # ドロップ時の選択ダイアログも潰す。既定は「該当場所に挿入」（該当場所が無ければ末尾）
+    w._ask_drop_choice = lambda n, at: DropChoice.AT if at is not None else DropChoice.TAIL
     w.resize(1000, 700)
     w.show()
     yield w

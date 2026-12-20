@@ -335,16 +335,6 @@ def test_dropping_pdf_without_document_opens_it(win: MainWindow, tmp_path: Path)
     assert [r.source_path.name for r in win.page_list.pages] == ["b.pdf"]
 
 
-def test_shift_drop_replaces_document(win: MainWindow, tmp_path: Path):
-    a = make_image_pdf(tmp_path / "a.pdf", pages=2)
-    b = make_image_pdf(tmp_path / "b.pdf", pages=1)
-    win.open_pdf(a)
-    win.show()
-    QApplication.processEvents()
-    _url_drop(win.view, [b], _center(win.view, 0), Qt.KeyboardModifier.ShiftModifier)
-    assert [r.source_path.name for r in win.page_list.pages] == ["b.pdf"]
-
-
 def test_non_pdf_drop_is_ignored(win: MainWindow, tmp_path: Path):
     a = make_image_pdf(tmp_path / "a.pdf", pages=2)
     txt = tmp_path / "x.txt"

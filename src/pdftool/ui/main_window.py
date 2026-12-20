@@ -44,6 +44,7 @@ from pdftool.core.compress import format_size
 from pdftool.core.document import PdfDocument, PdfEncryptedError, PdfError
 from pdftool.core.images import convert_images, is_image
 from pdftool.core.pageops import PageList, write_pages
+from pdftool.ui.drop_dialog import DropChoice, DropChoiceDialog
 from pdftool.ui.panels.base import PanelBase
 from pdftool.ui.preview_dialog import PagePreviewDialog
 from pdftool.ui.panels.batch_panel import BatchPanel
@@ -95,7 +96,7 @@ class MainWindow(QMainWindow):
         self.view = ThumbnailView(self.model)
         self.view.page_activated.connect(self._open_viewer_at)
         self.view.selection_changed.connect(self._on_selection_changed)
-        self.view.files_dropped.connect(self._on_files_dropped)
+        self.view.files_dropped.connect(self._on_drop_event)
         self.view.context_requested.connect(self._show_context_menu)
         self.model.page_list_changed.connect(self._on_document_changed)
 
@@ -641,6 +642,31 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"{total} ページを結合しました（{len(paths)} ファイル）", 6000)
         return total
 
+    def _ask_drop_choice(self, n_files: int, at: int | None) -> DropChoice | None:
+        """ドロップしたファイルをどうするか尋ねる（テストでは差し替える）。キャンセルは None。"""
+        return DropChoiceDialog.ask(self, n_files, at, len(self.page_list))
+
+    def _on_drop_event(self, paths: list, at: int | None, _shift: bool = False) -> None:
+        """ドロップされたとき。文書を開いていれば、別タブで開くか・どこへ挿入するかを選ばせる。
+
+        at は挿入線の位置（「at 番目の直前」）。ページ一覧の外へのドロップは None（「該当場所」は選べない）。
+        """
+        paths = [Path(p) for p in paths]
+        if not paths:
+            return
+        pl = self.page_list
+        if pl is None or len(pl) == 0:
+            self._on_files_dropped(paths, 0, True)            # 何も開いていなければ、そのまま（1 ファイル 1 タブ）
+            return
+        choice = self._ask_drop_choice(len(paths), at)
+        if choice is None:
+            return
+        if choice is DropChoice.NEW_TAB:
+            self._on_files_dropped(paths, 0, True)
+        else:
+            pos = {DropChoice.HEAD: 0, DropChoice.TAIL: len(pl)}.get(choice, at if at is not None else len(pl))
+            self._on_files_dropped(paths, pos, False)
+
     def _on_files_dropped(self, paths: list, at: int, replace: bool) -> None:
         """PDF・画像ファイルのドロップ/選択。文書を開いていれば結合、Shift 押下か未オープンなら開く。
 
@@ -999,13 +1025,10 @@ class MainWindow(QMainWindow):
         paths = [Path(u.toLocalFile()) for u in e.mimeData().urls() if self._is_droppable(u.toLocalFile())]
         if not paths:
             return
-        # サムネイル以外（余白・タブ等）へのドロップは末尾に結合。未オープンなら開く。
-        # Shift 押下なら（開いていても）開き直す。
-        replace = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-        at = len(self.page_list) if self.page_list is not None else 0
-        self._on_files_dropped(paths, at, replace)
+        # サムネイル以外（余白・タブ等）へのドロップ。開いていれば選ばせる（挿入位置は「該当場所」なし）
         e.setDropAction(Qt.DropAction.CopyAction)     # Move を返すと元ファイルが消される
         e.accept()
+        self._on_drop_event(paths, None)
 
     def closeEvent(self, e: QCloseEvent) -> None:
         if getattr(self, "_force_quit", False):      # 更新による再起動（確認は済み）

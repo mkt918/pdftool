@@ -431,7 +431,7 @@ class ThumbnailView(QListView):
 
     page_activated = Signal(int)       # ダブルクリックされた行
     selection_changed = Signal(list)   # 選択行（昇順）
-    files_dropped = Signal(list, int, bool)   # (PDF パスのリスト, 挿入位置, Shift押下=開き直し)
+    files_dropped = Signal(list, int, bool)   # (PDF パスのリスト, 挿入位置, Shift 押下。Shift は今は使わない)
     context_requested = Signal(QPoint)        # 右クリック（グローバル座標）。右クリック先は選択済みにしてから emit
 
     def contextMenuEvent(self, e) -> None:
