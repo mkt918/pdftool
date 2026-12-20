@@ -3,12 +3,14 @@
 PC の release.py と同じ成果物を作る（自動更新が見る資産名 PDFUtility.zip とその中身の形は変えない）。
   bump VER        : 版番号の形と、今の版より新しいことを確かめて __init__.py を書き換える
   package         : dist のアプリのフォルダを PDFUtility.zip にまとめ、1 ファイル版の exe があるか確かめる
-  notes VER IN OUT: 更新内容（IN）に「ダウンロード」の案内を足して Release の本文（OUT）を作る
+  notes VER IN OUT: 更新内容（IN）に、前の版からの変更の一覧（マージした PR とコミット）と
+                    「ダウンロード」の案内を足して Release の本文（OUT）を作る
 """
 
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -19,6 +21,10 @@ from release import APP_DIR, ASSET, INIT, ROOT, make_zip  # noqa: E402
 from pdftool.utils.updater import ASSET_NAME, parse_version  # noqa: E402
 
 ONEFILE = "PDFUtility-onefile.exe"     # pdftool_onefile.spec の出力名
+REPO_URL = "https://github.com/mkt918/pdftool"
+_VERSION_COMMIT = re.compile(r"v\d+\.\d+\.\d+")
+_PR_SUFFIX = re.compile(r"\s*\(#(\d+)\)$")
+_PR_MERGE = re.compile(r"Merge pull request #(\d+)")
 
 
 def current_version() -> str:
@@ -57,12 +63,72 @@ def _mb(path: Path) -> int:
     return round(path.stat().st_size / (1024 * 1024))
 
 
+def _git(*args: str) -> str:
+    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True,
+                          text=True, encoding="utf-8").stdout
+
+
+def previous_tag() -> str | None:
+    """HEAD から辿れるいちばん新しい版タグ（v0.5.0 など）。無ければ None。"""
+    try:
+        return _git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD").strip() or None
+    except subprocess.CalledProcessError:
+        return None
+
+
+def changes_since(tag: str | None) -> tuple[list[tuple[str, int]], list[str]]:
+    """前の版から main に入った変更を、(PR の題, 番号) の一覧と、PR を通さないコミットの題の一覧に分ける。
+
+    main の一本道（--first-parent）だけを見る。版番号だけのコミット「vX.Y.Z」と、
+    PR 以外のマージ（main の取り込みなど）は載せない。
+    """
+    rng = f"{tag}..HEAD" if tag else "HEAD"
+    log = _git("log", "--first-parent", "--reverse", "--format=%s%x1f%b%x1e", rng)
+    prs: list[tuple[str, int]] = []
+    commits: list[str] = []
+    for entry in log.split("\x1e"):
+        if not entry.strip():
+            continue
+        subject, _, body = entry.strip("\n").partition("\x1f")
+        subject = subject.strip()
+        if _VERSION_COMMIT.fullmatch(subject):
+            continue
+        m = _PR_MERGE.match(subject)
+        if m:                                           # 通常のマージ（題は本文の 1 行目）
+            title = next((ln.strip() for ln in body.splitlines() if ln.strip()), subject)
+            prs.append((title, int(m.group(1))))
+        elif subject.startswith("Merge "):
+            continue
+        elif (m := _PR_SUFFIX.search(subject)):         # スカッシュマージ「題 (#12)」
+            prs.append((subject[:m.start()].strip(), int(m.group(1))))
+        else:
+            commits.append(subject)
+    return prs, commits
+
+
+def changes_section(ver: str) -> str:
+    tag = previous_tag()
+    prs, commits = changes_since(tag)
+    lines = [f"## 変更の一覧（{tag} から）" if tag else "## 変更の一覧"]
+    if not prs and not commits:
+        lines.append("- 記録なし")
+    for title, num in prs:
+        lines.append(f"- {title}（#{num}）")
+    if commits:
+        if prs:
+            lines += ["", "PR を通さずに入れた変更:"]
+        lines += [f"- {c}" for c in commits]
+    if tag:
+        lines += ["", f"すべての差分: {REPO_URL}/compare/{tag}...v{ver}"]
+    return "\n".join(lines)
+
+
 def notes(ver: str, src: Path, out: Path) -> None:
     body = src.read_text(encoding="utf-8").strip() if src.is_file() else ""
-    body = body or f"v{ver}"
+    body = (body or f"v{ver}") + "\n\n" + changes_section(ver)
     dist = ROOT / "dist"
     body += (
-        "\n\n**ダウンロード**\n"
+        "\n\n## ダウンロード\n"
         f"- {ASSET}（約{_mb(dist / ASSET)}MB・推奨）: 展開してフォルダ内の PDFユーティリティ.exe を起動。自動更新できます。\n"
         f"- {ONEFILE}（約{_mb(dist / ONEFILE)}MB）: 1ファイル版。そのまま起動できますが起動が遅め（数秒）で、自動更新はできません。\n"
         "- 「Source code」はソースのみでアプリは入っていません。\n"
