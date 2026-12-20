@@ -13,6 +13,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
+    QHBoxLayout,
     QGroupBox,
     QLabel,
     QLineEdit,
@@ -51,6 +52,14 @@ class ExportPanel(PanelBase):
         self.selection_label.setStyleSheet("color: #666;")
         self.selection_label.setWordWrap(True)
         range_lay.addWidget(self.selection_label)
+        sel_row = QHBoxLayout()
+        self.select_all_btn = QPushButton("全選択")
+        self.select_all_btn.clicked.connect(self.window_.select_all)
+        self.select_none_btn = QPushButton("全解除")
+        self.select_none_btn.clicked.connect(self.window_.select_none)
+        sel_row.addWidget(self.select_all_btn)
+        sel_row.addWidget(self.select_none_btn)
+        range_lay.addLayout(sel_row)
         self.spec_edit = QLineEdit()
         self.spec_edit.setPlaceholderText("例: 1-5,8,10-12")
         self.spec_edit.setEnabled(False)

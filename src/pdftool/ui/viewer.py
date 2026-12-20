@@ -416,6 +416,8 @@ class ViewerWidget(QWidget):
     row_changed = Signal(list)     # 表示中のページ（0 始まり）。サムネイル側の選択と同期するため
     exit_requested = Signal()
     ink_changed = Signal()         # 書き込みが増えた・減った
+    ink_edited = Signal()          # 利用者が書いた・消した（元に戻す履歴に積む合図。戻す・やり直し・差し替えでは出ない）
+    ink_undone = Signal()          # ビューア自身の「1つ戻す」で取り消した
     save_ink_requested = Signal()
 
     def __init__(self, request: RequestFn, parent: QWidget | None = None):
@@ -431,6 +433,7 @@ class ViewerWidget(QWidget):
         self._ink = InkState()
         self._strokes: dict[PageRef, list[Stroke]] = {}    # 書き込みレイヤー（ページごとの線。消しても履歴で戻せる）
         self._history: list[tuple] = []                    # ("add"|"erase"|"clear", ref, ...) 1 つ戻す用
+        self._redo: list[tuple] = []                       # 戻した操作（やり直し用。新しく書くと空になる）
         self.ink_dirty = False                             # 保存していない書き込みがある
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
@@ -559,13 +562,14 @@ class ViewerWidget(QWidget):
 
     def export_ink_state(self) -> tuple:
         """書き込みの状態（線・「1つ戻す」の履歴・未保存か）。文書タブを切り替えるときに退避する。"""
-        return ({r: list(v) for r, v in self._strokes.items()}, list(self._history), self.ink_dirty)
+        return ({r: list(v) for r, v in self._strokes.items()}, list(self._history), self.ink_dirty, list(self._redo))
 
     def import_ink_state(self, state: tuple | None) -> None:
         """export_ink_state の内容に差し替える。None なら空にする。"""
-        strokes, history, dirty = state if state else ({}, [], False)
+        strokes, history, dirty, redo = state if state else ({}, [], False, [])
         self._strokes = {r: list(v) for r, v in strokes.items()}
         self._history = list(history)
+        self._redo = list(redo)
         self.ink_dirty = dirty
         self._refresh_ink_views()
         self.ink_changed.emit()
@@ -574,6 +578,7 @@ class ViewerWidget(QWidget):
         """別の文書を開いたときなど、書き込みをすべて捨てる。"""
         self._strokes.clear()
         self._history.clear()
+        self._redo.clear()
         self.ink_dirty = False
         self._refresh_ink_views()
         self.ink_changed.emit()
@@ -603,14 +608,18 @@ class ViewerWidget(QWidget):
             return
         self._strokes.setdefault(view.ref, []).append(stroke)
         self._history.append(("add", view.ref, stroke))
+        self._redo.clear()
         self._changed()
+        self.ink_edited.emit()
 
     def _on_erased(self, view: _PageView, index: int) -> None:
         if view.ref is None or not 0 <= index < len(view.strokes):
             return
         stroke = self._strokes[view.ref].pop(index)
         self._history.append(("erase", view.ref, stroke, index))
+        self._redo.clear()
         self._changed()
+        self.ink_edited.emit()
 
     def undo_ink(self) -> bool:
         """直前の書き込み（線を足した・消した・ページを消去した）を取り消す。"""
@@ -625,8 +634,29 @@ class ViewerWidget(QWidget):
             lst.insert(min(rest[1], len(lst)), rest[0])
         else:                                          # "clear"
             lst[:] = rest[0]
+        self._redo.append((op, ref, *rest))
         if ref in self._refs and ref not in self._current_refs():
             self.go(self._refs.index(ref))             # 取り消した線のあるページへ移る
+        self._changed()
+        self.ink_undone.emit()
+        return True
+
+    def redo_ink(self) -> bool:
+        """戻した書き込みをやり直す。"""
+        if not self._redo:
+            return False
+        op, ref, *rest = self._redo.pop()
+        lst = self._strokes.setdefault(ref, [])
+        if op == "add":
+            lst.append(rest[0])
+        elif op == "erase":
+            if rest[0] in lst:
+                lst.remove(rest[0])
+        else:                                          # "clear"
+            lst.clear()
+        self._history.append((op, ref, *rest))
+        if ref in self._refs and ref not in self._current_refs():
+            self.go(self._refs.index(ref))
         self._changed()
         return True
 
@@ -640,7 +670,9 @@ class ViewerWidget(QWidget):
                 lst.clear()
                 did = True
         if did:
+            self._redo.clear()
             self._changed()
+            self.ink_edited.emit()
 
     # -- 状態 -----------------------------------------------------------------
     @property

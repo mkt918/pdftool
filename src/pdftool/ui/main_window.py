@@ -111,7 +111,7 @@ class MainWindow(QMainWindow):
             ))
         # ページ操作と仕上げは 1 つの「ページ編集」タブにまとめる（フックは panels の各パネルへ直接送る）
         self.page_edit = PageEditPanel(self, pageops, finish)
-        for panel in (export, compress, pageops, finish, batch):
+        for panel in (export, compress, pageops, finish, batch, self.page_edit):
             self.panels.append(panel)
         for tab in (export, compress, self.page_edit, batch):
             self.tabs.addTab(tab, tab.title)
@@ -122,6 +122,10 @@ class MainWindow(QMainWindow):
         self.viewer.exit_requested.connect(lambda: self.act_viewer.setChecked(False))
         self.viewer.save_ink_requested.connect(self._save_ink)
         self.viewer.ink_changed.connect(lambda: [p.on_ink_changed() for p in self.panels])
+        self.viewer.ink_edited.connect(lambda: self._record_edit("ink"))
+        self.viewer.ink_undone.connect(self._on_viewer_ink_undone)
+        self.model.page_edited.connect(lambda: self._record_edit("pages"))
+        self.finish_panel.marks_edited.connect(lambda: self._record_edit("marks"))
         self.left_stack = QStackedWidget()
         self.left_stack.addWidget(self.view)
         self.left_stack.addWidget(self.viewer)
@@ -199,14 +203,17 @@ class MainWindow(QMainWindow):
         self.act_append = act("結合…", self.append_dialog, None, "別の PDF を末尾に結合する")
         self.act_save = act("保存", self.save_dialog, "Ctrl+S", "編集結果を新しい PDF として保存する")
         tb.addSeparator()
-        self.act_undo = act("元に戻す", self.model.undo, "Ctrl+Z")
-        self.act_redo = act("やり直し", self.model.redo, "Ctrl+Y")
+        self.act_undo = act("元に戻す", self.undo, "Ctrl+Z")
+        self.act_redo = act("やり直し", self.redo, "Ctrl+Y")
         tb.addSeparator()
         self.act_rot_l = act("左回転", lambda: self._rotate(-90), "Ctrl+Left", "選択ページを左に 90° 回転")
         self.act_rot_r = act("右回転", lambda: self._rotate(90), "Ctrl+Right", "選択ページを右に 90° 回転")
         self.act_delete = act("削除", self._delete, "Delete", "選択ページを削除")
         self.act_select_all = act(
-            "全選択", self._select_all, QKeySequence.StandardKey.SelectAll, "すべてのページを選択"
+            "全選択", self.select_all, QKeySequence.StandardKey.SelectAll, "すべてのページを選択"
+        )
+        self.act_select_none = act(
+            "全解除", self.select_none, "Ctrl+Shift+A", "ページの選択をすべて外す"
         )
         tb.addSeparator()
         self.act_viewer = QAction("ビューア", self)
@@ -398,12 +405,12 @@ class MainWindow(QMainWindow):
     def _on_document_changed(self) -> None:
         pl = self.page_list
         has = pl is not None and len(pl) > 0
-        for a in (self.act_save, self.act_append, self.act_rot_l, self.act_rot_r, self.act_delete):
+        for a in (self.act_save, self.act_append, self.act_rot_l, self.act_rot_r, self.act_delete,
+                  self.act_select_all, self.act_select_none):
             a.setEnabled(has)
         if self._saving:                      # 保存が終わるまで、二重には保存しない
             self.act_save.setEnabled(False)
-        self.act_undo.setEnabled(bool(pl and pl.can_undo))
-        self.act_redo.setEnabled(bool(pl and pl.can_redo))
+        self._update_history_actions()
         if has:
             srcs = pl.sources
             name = srcs[0].name + (f" ほか {len(srcs) - 1} 件" if len(srcs) > 1 else "")
@@ -421,6 +428,93 @@ class MainWindow(QMainWindow):
                 self.act_viewer.setChecked(False)
         for p in self.panels:
             p.on_document_changed()
+
+    # ------------------------------------------------------------------
+    # 元に戻す／やり直し（ページ編集・書き込み・墨消しの範囲指定を、した順に 1 本の履歴で戻す）
+    # ------------------------------------------------------------------
+    _KIND_LABEL = {"pages": "ページの編集", "ink": "書き込み", "marks": "墨消しの範囲指定"}
+
+    def _record_edit(self, kind: str) -> None:
+        """利用者の編集を履歴に積む（新しい編集をしたら、やり直しの分は消える）。"""
+        s = self.sessions_current
+        if s is None:
+            return
+        s.undo_kinds.append(kind)
+        s.redo_kinds.clear()
+        self._update_history_actions()
+
+    def _on_viewer_ink_undone(self) -> None:
+        """ビューア自身の「1つ戻す」で書き込みを戻した。履歴の同じ分を戻した扱いにする（二重に戻さない）。"""
+        s = self.sessions_current
+        if s is None or self._history_busy:
+            return
+        if "ink" in s.undo_kinds:
+            i = len(s.undo_kinds) - 1 - s.undo_kinds[::-1].index("ink")
+            del s.undo_kinds[i]
+            s.redo_kinds.append("ink")
+        self._update_history_actions()
+
+    _history_busy = False
+
+    def _apply_history(self, kind: str, undo: bool) -> bool:
+        self._history_busy = True
+        try:
+            if kind == "pages":
+                return self.model.undo() if undo else self.model.redo()
+            if kind == "ink":
+                return self.viewer.undo_ink() if undo else self.viewer.redo_ink()
+            if kind == "marks":
+                return self.finish_panel.undo_marks() if undo else self.finish_panel.redo_marks()
+            return False
+        finally:
+            self._history_busy = False
+
+    def undo(self) -> bool:
+        """直前の編集を 1 つ戻す。何を戻したかはステータスバーに出す。"""
+        s = self.sessions_current
+        if s is None:
+            return False
+        if s.undo_kinds:
+            kind = s.undo_kinds.pop()
+            done = self._apply_history(kind, True)
+            if done:
+                s.redo_kinds.append(kind)
+        else:                                  # 履歴に無い変更（念のため）はページ編集として戻す
+            kind = "pages"
+            done = self.model.undo()
+        if done:
+            self.statusBar().showMessage(f"元に戻しました（{self._KIND_LABEL[kind]}）", 4000)
+        self._update_history_actions()
+        return done
+
+    def redo(self) -> bool:
+        s = self.sessions_current
+        if s is None:
+            return False
+        if s.redo_kinds:
+            kind = s.redo_kinds.pop()
+            done = self._apply_history(kind, False)
+            if done:
+                s.undo_kinds.append(kind)
+        else:
+            kind = "pages"
+            done = self.model.redo()
+        if done:
+            self.statusBar().showMessage(f"やり直しました（{self._KIND_LABEL[kind]}）", 4000)
+        self._update_history_actions()
+        return done
+
+    def _update_history_actions(self) -> None:
+        s = self.sessions_current
+        pl = self.page_list
+        can_undo = bool(s and (s.undo_kinds or (pl and pl.can_undo)))
+        can_redo = bool(s and (s.redo_kinds or (pl and pl.can_redo)))
+        self.act_undo.setEnabled(can_undo)
+        self.act_redo.setEnabled(can_redo)
+        nxt = s.undo_kinds[-1] if s and s.undo_kinds else ("pages" if can_undo else None)
+        self.act_undo.setToolTip(f"元に戻す: {self._KIND_LABEL[nxt]}（Ctrl+Z）" if nxt else "元に戻せる操作はありません")
+        nxt = s.redo_kinds[-1] if s and s.redo_kinds else ("pages" if can_redo else None)
+        self.act_redo.setToolTip(f"やり直し: {self._KIND_LABEL[nxt]}（Ctrl+Y）" if nxt else "やり直せる操作はありません")
 
     def _on_selection_changed(self, rows: list[int]) -> None:
         pl = self.page_list
@@ -534,9 +628,9 @@ class MainWindow(QMainWindow):
         if session is self.sessions_current:
             ink = self.viewer.ink_dirty and self.viewer.ink_count() > 0
             return bool(pl.is_modified) or ink or self.finish_panel.has_unsaved_marks()
-        strokes, _history, dirty = session.ink or ({}, [], False)
+        strokes, _history, dirty, *_ = session.ink or ({}, [], False)
         ink = dirty and any(strokes.values())
-        marks, saved, _saving = session.marks or ({}, {}, {})
+        marks, saved, *_ = session.marks or ({}, {}, {})
         return bool(pl.is_modified) or ink or FinishPanel.unsaved_marks_in(pl, marks, saved)
 
     def _refresh_tab_titles(self) -> None:
@@ -855,6 +949,7 @@ class MainWindow(QMainWindow):
             menu.addAction(f"{len(rows)} ページを削除", self._delete)
             menu.addSeparator()
         menu.addAction(self.act_select_all)
+        menu.addAction(self.act_select_none)
         menu.addAction(self.act_undo)
         menu.addAction(self.act_redo)
         return menu
@@ -867,10 +962,16 @@ class MainWindow(QMainWindow):
         at = to - sum(1 for r in rows if r < to)
         self.view.select_rows(range(at, at + len(rows)))
 
-    def _select_all(self) -> None:
+    def select_all(self) -> None:
         pl = self.page_list
         if pl:
             self.view.select_rows(range(len(pl)))
+
+    def select_none(self) -> None:
+        """選択をすべて外す（「全ページが対象」の状態に戻る）。"""
+        self.view.select_rows([])
+
+    _select_all = select_all
 
     def _on_thumb_size_changed(self, name: str) -> None:
         self.view.set_thumbnail_width(THUMB_SIZES[name])

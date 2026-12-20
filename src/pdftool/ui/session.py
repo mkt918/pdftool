@@ -17,6 +17,8 @@ class DocumentSession:
     selection: list[int] = field(default_factory=list)   # 退避中のサムネイル選択（行番号）
     ink: tuple | None = None                              # 退避中の書き込み（ViewerWidget.export_ink_state）
     marks: tuple | None = None                            # 退避中の墨消し指定（FinishPanel.export_marks_state）
+    undo_kinds: list[str] = field(default_factory=list)   # 元に戻す履歴: 何を直したか（"pages" / "ink" / "marks"）の古い順
+    redo_kinds: list[str] = field(default_factory=list)   # 戻した分（やり直し用）
 
     def display_name(self) -> str:
         """タブの見出し: 先頭のファイル名（結合していれば「ほか N 件」）。"""

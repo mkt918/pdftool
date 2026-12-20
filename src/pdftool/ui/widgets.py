@@ -4,10 +4,15 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QSize, Qt, Signal
 from PySide6.QtWidgets import (
+    QComboBox,
     QDoubleSpinBox,
     QFrame,
+    QGroupBox,
     QHBoxLayout,
+    QLabel,
     QLayout,
+    QLineEdit,
+    QPushButton,
     QSlider,
     QToolButton,
     QVBoxLayout,
@@ -189,3 +194,117 @@ class OverflowBar(QWidget):
         pos = self.more_btn.mapToGlobal(QPoint(self.more_btn.width() - self._popup.width(), self.more_btn.height() + 4))
         self._popup.move(max(self.window().x(), pos.x()), pos.y())
         self._popup.show()
+
+
+class TargetPagesBox(QGroupBox):
+    """「対象ページ」の選び方（全ページ／選択ページ／範囲指定）と、全選択・全解除のボタン。
+
+    画像書き出しタブと同じ選び方をほかのタブでも使えるようにした部品。選んだページは
+    サムネイル一覧の選択そのもの（`window.view.selected_rows()`）なので、各操作はそれを読めばよい。
+      全ページ  = 何も選んでいない状態（操作は全ページに効く）
+      選択ページ = サムネイルでクリックして選んだページ
+      範囲指定  = 「1-5,8,10-12」の入力どおりにサムネイルを選ぶ
+    """
+
+    def __init__(self, window, parent: QWidget | None = None):
+        super().__init__("対象ページ", parent)
+        self.window_ = window
+        self._applying = False
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 6, 8, 6)
+        lay.setSpacing(4)
+        self.combo = QComboBox()
+        self.combo.addItem("全ページ", "all")
+        self.combo.addItem("選択ページ", "selected")
+        self.combo.addItem("範囲指定", "spec")
+        lay.addWidget(self.combo)
+        self.spec_edit = QLineEdit()
+        self.spec_edit.setPlaceholderText("例: 1-5,8,10-12")
+        self.spec_edit.setEnabled(False)
+        lay.addWidget(self.spec_edit)
+        row = QHBoxLayout()
+        self.select_all_btn = QPushButton("全選択")
+        self.select_none_btn = QPushButton("全解除")
+        self.select_all_btn.setToolTip("すべてのページを選ぶ（Ctrl+A）")
+        self.select_none_btn.setToolTip("選択をすべて外す（Ctrl+Shift+A）")
+        row.addWidget(self.select_all_btn)
+        row.addWidget(self.select_none_btn)
+        lay.addLayout(row)
+        self.label = QLabel()
+        self.label.setWordWrap(True)
+        self.label.setStyleSheet("color: #666;")
+        lay.addWidget(self.label)
+
+        self.combo.currentIndexChanged.connect(self._on_mode_changed)
+        self.spec_edit.textChanged.connect(lambda _t: self._apply_spec())
+        self.select_all_btn.clicked.connect(window.select_all)
+        self.select_none_btn.clicked.connect(window.select_none)
+        self.refresh()
+
+    # -- 状態 -----------------------------------------------------------------
+    @property
+    def mode(self) -> str:
+        return self.combo.currentData()
+
+    def on_selection_changed(self, rows: list[int]) -> None:
+        """サムネイルの選択が変わった。範囲指定の入力中でなければ「全ページ／選択ページ」を合わせる。"""
+        if self._applying:
+            return
+        if self.mode != "spec":
+            idx = self.combo.findData("selected" if rows else "all")
+            if self.combo.currentIndex() != idx:
+                self.combo.blockSignals(True)
+                self.combo.setCurrentIndex(idx)
+                self.combo.blockSignals(False)
+        self.refresh(rows)
+
+    def refresh(self, rows: list[int] | None = None) -> None:
+        pl = self.window_.page_list
+        has = pl is not None and len(pl) > 0
+        if rows is None:
+            rows = self.window_.view.selected_rows() if has else []
+        self.select_all_btn.setEnabled(has)
+        self.select_none_btn.setEnabled(has and bool(rows))
+        self.label.setStyleSheet("color: #666;")
+        if not has:
+            self.label.setText("PDF を開くと使えます")
+        elif rows:
+            self.label.setText(f"対象: 選択中の {len(rows)} ページ（全 {len(pl)} ページ中）")
+        else:
+            self.label.setText(f"対象: 全 {len(pl)} ページ（未選択）")
+
+    def describe(self) -> str:
+        return self.label.text()
+
+    # -- 操作 -----------------------------------------------------------------
+    def _on_mode_changed(self, _i: int) -> None:
+        mode = self.mode
+        self.spec_edit.setEnabled(mode == "spec")
+        if mode == "all":
+            self.window_.select_none()
+        elif mode == "spec":
+            self._apply_spec()
+        self.refresh()
+
+    def _apply_spec(self) -> None:
+        """範囲指定の入力どおりにサムネイルを選ぶ。入力が誤っていれば選択は変えず、理由を出す。"""
+        pl = self.window_.page_list
+        if self.mode != "spec" or not pl or not len(pl):
+            return
+        text = self.spec_edit.text().strip()
+        if not text:
+            return
+        from pdftool.core.pageops import parse_page_spec
+
+        try:
+            rows = parse_page_spec(text, len(pl))
+        except ValueError as e:
+            self.label.setStyleSheet("color: #b00;")
+            self.label.setText(str(e))
+            return
+        self._applying = True
+        try:
+            self.window_.view.select_rows(rows)
+        finally:
+            self._applying = False
+        self.refresh(self.window_.view.selected_rows())
