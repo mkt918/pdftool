@@ -426,9 +426,24 @@ class FinishPanel(PanelBase):
 
     def has_unsaved_marks(self) -> bool:
         """今の文書にあるページの墨消しで、まだ保存していない指定がある。"""
-        pl = self.window_.page_list
+        return self.unsaved_marks_in(self.window_.page_list, self._marks, self._saved_marks)
+
+    @staticmethod
+    def unsaved_marks_in(pl, marks: dict, saved: dict) -> bool:
+        """pl のページにある墨消しの指定で、saved と違う（未保存の）ものがあるか。別タブの文書の確認にも使う。"""
         here = {_page_of(r) for r in pl.pages} if pl else set()
-        return any(v and _page_of(r) in here and self._saved_marks.get(r) != v for r, v in self._marks.items())
+        return any(v and _page_of(r) in here and saved.get(r) != v for r, v in marks.items())
+
+    def export_marks_state(self) -> tuple:
+        """墨消しの指定の状態。文書タブを切り替えるときに退避する。"""
+        return (dict(self._marks), dict(self._saved_marks), dict(self._saving_marks))
+
+    def import_marks_state(self, state: tuple | None) -> None:
+        """export_marks_state の内容に差し替える。None なら空にする。"""
+        marks, saved, saving = state if state else ({}, {}, {})
+        self._marks, self._saved_marks, self._saving_marks = dict(marks), dict(saved), dict(saving)
+        self.rd_box.setChecked(bool(self._marks))
+        self._update_state()
 
     def clear_marks(self) -> None:
         """別の文書を開いたら、前の文書の指定は持ち越さない。"""

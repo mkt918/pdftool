@@ -557,6 +557,19 @@ class ViewerWidget(QWidget):
     def mark_ink_saved(self) -> None:
         self.ink_dirty = False
 
+    def export_ink_state(self) -> tuple:
+        """書き込みの状態（線・「1つ戻す」の履歴・未保存か）。文書タブを切り替えるときに退避する。"""
+        return ({r: list(v) for r, v in self._strokes.items()}, list(self._history), self.ink_dirty)
+
+    def import_ink_state(self, state: tuple | None) -> None:
+        """export_ink_state の内容に差し替える。None なら空にする。"""
+        strokes, history, dirty = state if state else ({}, [], False)
+        self._strokes = {r: list(v) for r, v in strokes.items()}
+        self._history = list(history)
+        self.ink_dirty = dirty
+        self._refresh_ink_views()
+        self.ink_changed.emit()
+
     def clear_ink(self) -> None:
         """別の文書を開いたときなど、書き込みをすべて捨てる。"""
         self._strokes.clear()
