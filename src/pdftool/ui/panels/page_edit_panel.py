@@ -66,6 +66,10 @@ class PageEditPanel(PanelBase):
         lay.addWidget(line)
         return bar
 
+    def reveal(self, widget: QWidget) -> None:
+        """widget が見えるところまでスクロールする。"""
+        self.scroll.ensureWidgetVisible(widget)
+
     def on_document_changed(self) -> None:
         self.target_box.refresh()
 
@@ -83,7 +87,7 @@ class PageEditPanel(PanelBase):
         self.target_box = TargetPagesBox(window)
         outer.addWidget(self.target_box)
         outer.addWidget(self._build_save_bar(finish))
-        area = QScrollArea()
+        area = self.scroll = QScrollArea()
         area.setWidgetResizable(True)
         area.setFrameShape(QScrollArea.Shape.NoFrame)
         outer.addWidget(area)

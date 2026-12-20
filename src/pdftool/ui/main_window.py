@@ -44,6 +44,17 @@ from pdftool.core.compress import format_size
 from pdftool.core.document import PdfDocument, PdfEncryptedError, PdfError
 from pdftool.core.images import convert_images, is_image
 from pdftool.core.pageops import PageList, write_pages
+from pdftool.ui.commands import CommandRegistry
+from pdftool.ui.ribbon import (
+    COLLAPSED_KEY,
+    RibbonBar,
+    default_layout,
+    load_layout,
+    reset_layout,
+    sanitize_layout,
+    save_layout,
+)
+from pdftool.ui.ribbon_editor import RibbonEditorDialog
 from pdftool.ui.drop_dialog import DropChoice, DropChoiceDialog
 from pdftool.ui.panels.base import PanelBase
 from pdftool.ui.preview_dialog import PagePreviewDialog
@@ -184,44 +195,104 @@ class MainWindow(QMainWindow):
             self.tabs.setCurrentWidget(w)
 
     def _build_toolbar(self) -> None:
-        tb = QToolBar("メイン")
-        tb.setMovable(False)
-        tb.setIconSize(QSize(20, 20))
-        self.addToolBar(tb)
+        """命令（QAction・部品）を作って命令台帳に登録し、リボンを組み立てる。
 
-        def act(text: str, slot: Callable, shortcut: str | None = None, tip: str | None = None) -> QAction:
+        旧ツールバーの項目は、そのままリボンの「ホーム」「表示」などに並ぶ。属性名（act_open など）は変えていない。
+        """
+        self.commands = CommandRegistry()
+        self._doc_commands: list[QAction] = []     # 文書を開いているときだけ押せる命令
+
+        def act(cid: str, text: str, slot: Callable, shortcut: str | None = None, tip: str | None = None,
+                needs_doc: bool = False) -> QAction:
             a = QAction(text, self)
             if shortcut:
                 a.setShortcut(QKeySequence(shortcut))
             if tip:
                 a.setStatusTip(tip)
+                a.setToolTip(tip)
             a.triggered.connect(slot)
-            tb.addAction(a)
+            self.commands.add_action(cid, a)
+            if needs_doc:
+                self._doc_commands.append(a)
             return a
 
-        self.act_open = act("開く", self.open_dialog, "Ctrl+O", "PDF を開く")
-        self.act_append = act("結合…", self.append_dialog, None, "別の PDF を末尾に結合する")
-        self.act_save = act("保存", self.save_dialog, "Ctrl+S", "編集結果を新しい PDF として保存する")
-        tb.addSeparator()
-        self.act_undo = act("元に戻す", self.undo, "Ctrl+Z")
-        self.act_redo = act("やり直し", self.redo, "Ctrl+Y")
-        tb.addSeparator()
-        self.act_rot_l = act("左回転", lambda: self._rotate(-90), "Ctrl+Left", "選択ページを左に 90° 回転")
-        self.act_rot_r = act("右回転", lambda: self._rotate(90), "Ctrl+Right", "選択ページを右に 90° 回転")
-        self.act_delete = act("削除", self._delete, "Delete", "選択ページを削除")
-        self.act_select_all = act(
-            "全選択", self.select_all, QKeySequence.StandardKey.SelectAll, "すべてのページを選択"
-        )
-        self.act_select_none = act(
-            "全解除", self.select_none, "Ctrl+Shift+A", "ページの選択をすべて外す"
-        )
-        tb.addSeparator()
+        self.act_open = act("open", "開く", self.open_dialog, "Ctrl+O", "PDF・画像を新しいタブで開く")
+        self.act_append = act("append", "結合…", self.append_dialog, None, "別の PDF を末尾に結合する")
+        self.act_save = act("save", "保存", self.save_dialog, "Ctrl+S", "編集結果を新しい PDF として保存する")
+        self.act_close_tab = act("close_tab", "タブを閉じる", self.close_current_tab, "Ctrl+W", "表示中の文書タブを閉じる")
+        self.act_undo = act("undo", "元に戻す", self.undo, "Ctrl+Z")
+        self.act_redo = act("redo", "やり直し", self.redo, "Ctrl+Y")
+        self.act_rot_l = act("rot_l", "左回転", lambda: self._rotate(-90), "Ctrl+Left", "選択ページを左に 90° 回転")
+        self.act_rot_r = act("rot_r", "右回転", lambda: self._rotate(90), "Ctrl+Right", "選択ページを右に 90° 回転")
+        self.act_delete = act("delete", "削除", self._delete, "Delete", "選択ページを削除")
+        self.act_select_all = act("select_all", "全選択", self.select_all, QKeySequence.StandardKey.SelectAll,
+                                  "すべてのページを選択")
+        self.act_select_none = act("select_none", "全解除", self.select_none, "Ctrl+Shift+A", "ページの選択をすべて外す")
+        self.act_to_head = act("to_head", "先頭へ移動", lambda: self._move_selected_to(0), None, "選択ページを先頭へ")
+        self.act_to_tail = act("to_tail", "末尾へ移動", lambda: self._move_selected_to(len(self.page_list)), None,
+                               "選択ページを末尾へ")
+        for a in (self.act_append, self.act_save, self.act_rot_l, self.act_rot_r, self.act_delete,
+                  self.act_select_all, self.act_select_none, self.act_to_head, self.act_to_tail):
+            self._doc_commands.append(a)
+        self.act_next_tab = QAction("次のタブ", self)
+        self.act_next_tab.setShortcut(QKeySequence("Ctrl+Tab"))
+        self.act_next_tab.triggered.connect(lambda: self.next_tab(1))
+        self.act_prev_tab = QAction("前のタブ", self)
+        self.act_prev_tab.setShortcut(QKeySequence("Ctrl+Shift+Tab"))
+        self.act_prev_tab.triggered.connect(lambda: self.next_tab(-1))
+        for a in (self.act_next_tab, self.act_prev_tab):
+            self.addAction(a)
+
+        # ページ編集・仕上げ・書き出しへの入口（右のパネルを開いて、その項目へ）
+        pageops, finish = self.pageops_panel, self.finish_panel
+        act("panel_pageedit", "ページ編集", lambda: self._open_panel(self.page_edit), None, "ページ編集のパネルを開く")
+        act("insert_pdf", "PDF を挿入…", lambda: (self._open_panel(self.page_edit), pageops._insert_pdf()), None,
+            "選択ページの前に PDF を挿入する", needs_doc=True)
+        act("halve_selected", "選択ページを分ける", lambda: pageops._halve(True), None,
+            "見開きなどを左右（上下）2 ページに分ける", needs_doc=True)
+        act("halve_all", "全ページを分ける", lambda: pageops._halve(False), None, None, needs_doc=True)
+        act("split_selected", "選択を別ファイルに", lambda: pageops._split_selected(), None,
+            "選択ページを別の PDF に書き出す", needs_doc=True)
+        act("split_all", "1ページずつに分割", lambda: pageops._split_all(), None, None, needs_doc=True)
+        act("stamp_number", "ページ番号", lambda: self._goto_finish_box(finish.num_box), None,
+            "ページ番号を入れる設定へ", needs_doc=True)
+        act("stamp_watermark", "透かし", lambda: self._goto_finish_box(finish.wm_box), None,
+            "透かし文字を入れる設定へ", needs_doc=True)
+        act("stamp_label", "ラベル", lambda: self._goto_finish_box(finish.lb_box), None,
+            "ラベル（スタンプ）を入れる設定へ", needs_doc=True)
+        act("impose", "面付け", lambda: self._goto_finish_box(finish.im_box), None, "2in1・4in1 の設定へ", needs_doc=True)
+        act("redact", "墨消し…", lambda: (self._open_panel(self.page_edit), finish._edit_redactions()), None,
+            "黒塗りする範囲を指定する", needs_doc=True)
+        act("ink", "書き込み", lambda: self.act_viewer.setChecked(True), None,
+            "ビューアでペン・蛍光ペンを使う", needs_doc=True)
+        act("finish_preview", "プレビュー", lambda: finish._preview(), None, "仕上がりを確認する（ファイルは作りません）",
+            needs_doc=True)
+        act("finish_save", "新しい PDF として保存", lambda: finish._run(), None,
+            "ページ番号・墨消しなどを反映して新しい PDF にする", needs_doc=True)
+        act("finish_cancel", "仕上げをキャンセル", lambda: finish._cancel(), None, None)
+        act("panel_export", "画像書き出し", lambda: self._open_panel(self.tabs.widget(0)), None,
+            "ページを PNG・JPEG に書き出す")
+        act("panel_compress", "圧縮", lambda: self._open_panel(self.tabs.widget(1)), None, "PDF を軽くする")
+        act("panel_batch", "バッチ", lambda: self._open_panel(self.tabs.widget(3)), None, "フォルダ内の PDF をまとめて処理する")
+
         self.act_viewer = QAction("ビューア", self)
         self.act_viewer.setCheckable(True)
         self.act_viewer.setStatusTip("ページを大きく表示する（見開き／1ページ）。Esc で一覧に戻る")
+        self.act_viewer.setToolTip(self.act_viewer.statusTip())
         self.act_viewer.toggled.connect(self._set_viewer_mode)
-        tb.addAction(self.act_viewer)
-        tb.addWidget(QLabel(" サムネイル: "))
+        self.commands.add_action("viewer", self.act_viewer)
+        # 右端のパネルの出し入れ。いま押すと何が起きるかを文字と矢印で示す
+        self.act_side = QAction(self)
+        self.act_side.setCheckable(True)
+        self.act_side.setChecked(True)
+        self.act_side.setShortcut(QKeySequence("Ctrl+B"))
+        self.act_side.toggled.connect(self._on_side_toggled)
+        self.commands.add_action("side", self.act_side, "パネルの表示")
+        self.act_ribbon_collapse = act("ribbon_collapse", "リボンを折りたたむ", lambda: self.ribbon.set_collapsed(
+            not self.ribbon.collapsed), None, "リボンを折りたたむ／広げる")
+        self.act_ribbon_customize = act("ribbon_customize", "リボンの編集…", self.customize_ribbon, None,
+                                        "ボタンの表示・並び順・自分用のタブを編集する")
+
         self.size_combo = QComboBox()
         for name in THUMB_SIZES:
             self.size_combo.addItem(name)
@@ -229,41 +300,56 @@ class MainWindow(QMainWindow):
         self.size_combo.setCurrentText(saved_size if saved_size in THUMB_SIZES else "大")
         self.view.set_thumbnail_width(THUMB_SIZES[self.size_combo.currentText()])
         self.size_combo.currentTextChanged.connect(self._on_thumb_size_changed)
-        tb.addWidget(self.size_combo)
-        tb.addWidget(QLabel(" 文書タブ: "))
+        self.commands.add_widget("thumb_size", "サムネイル", self.size_combo)
         self.tab_pos_combo = QComboBox()
         self.tab_pos_combo.addItem("上", "top")
         self.tab_pos_combo.addItem("左", "left")
         self.tab_pos_combo.setToolTip("複数の PDF を切り替えるタブを、ウィンドウの上か左に置きます")
         self.tab_pos_combo.currentIndexChanged.connect(
             lambda _i: self.set_doc_tab_position(self.tab_pos_combo.currentData()))
-        tb.addWidget(self.tab_pos_combo)
-        # タブの操作（ツールバーには出さない。ショートカットだけ）
-        self.act_close_tab = QAction("タブを閉じる", self)
-        self.act_close_tab.setShortcut(QKeySequence("Ctrl+W"))
-        self.act_close_tab.triggered.connect(self.close_current_tab)
-        self.act_next_tab = QAction("次のタブ", self)
-        self.act_next_tab.setShortcut(QKeySequence("Ctrl+Tab"))
-        self.act_next_tab.triggered.connect(lambda: self.next_tab(1))
-        self.act_prev_tab = QAction("前のタブ", self)
-        self.act_prev_tab.setShortcut(QKeySequence("Ctrl+Shift+Tab"))
-        self.act_prev_tab.triggered.connect(lambda: self.next_tab(-1))
-        for a in (self.act_close_tab, self.act_next_tab, self.act_prev_tab):
-            self.addAction(a)
+        self.commands.add_widget("tab_position", "文書タブの位置", self.tab_pos_combo)
         saved_pos = self.settings.value("doc_tab_position", "top")
         self.set_doc_tab_position(saved_pos if saved_pos in ("top", "left") else "top")
-        tb.addSeparator()
-        # 右端に置き、いま押すと何が起きるかを文字と矢印で示す（隠すとき「パネルを隠す ▶」、隠れているとき「◀ パネルを表示」）
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        tb.addWidget(spacer)
-        self.act_side = QAction(self)
-        self.act_side.setCheckable(True)
-        self.act_side.setChecked(True)
-        self.act_side.setShortcut(QKeySequence("Ctrl+B"))
-        self.act_side.toggled.connect(self._on_side_toggled)
-        tb.addAction(self.act_side)
         self._on_side_toggled(True)
+        for cmd in self.commands:                  # リボンから外した・折りたたんだときも、ショートカットは常に効く
+            if cmd.action is not None:
+                self.addAction(cmd.action)
+
+        # リボン（設定に保存した並びがあればそれ、なければ初期配置）
+        layout = load_layout(self.settings, set(self.commands.ids()))
+        self.ribbon = RibbonBar(self.commands, layout)
+        self.ribbon.set_collapsed(self.settings.value(COLLAPSED_KEY, "false") in (True, "true", "1"))
+        self.ribbon.collapsed_changed.connect(lambda on: self.settings.setValue(COLLAPSED_KEY, "true" if on else "false"))
+        self.setMenuWidget(self.ribbon)
+
+    def _open_panel(self, panel: QWidget | None) -> None:
+        """右の機能パネルを出して、その panel のタブを開く。"""
+        if panel is None:
+            return
+        self.act_side.setChecked(True)
+        self.show_panel(panel)
+
+    def _goto_finish_box(self, box) -> None:
+        """仕上げの設定項目（ページ番号など）をオンにして、そこまで画面を動かす。"""
+        self._open_panel(self.page_edit)
+        box.setChecked(True)
+        self.page_edit.reveal(box)
+
+    def customize_ribbon(self) -> None:
+        """リボンのユーザー設定画面を開く。OK でその場で組み直し、設定に保存する。"""
+        dlg = RibbonEditorDialog(self.commands, self.ribbon.layout_data, self)
+        if dlg.exec() == RibbonEditorDialog.DialogCode.Accepted:
+            self.apply_ribbon_layout(dlg.result_layout())
+
+    def apply_ribbon_layout(self, layout: dict | None) -> None:
+        """layout を適用して保存する。None は初期配置に戻す。"""
+        if layout is None:
+            reset_layout(self.settings)
+            layout = load_layout(self.settings, set(self.commands.ids()))
+        else:
+            layout = sanitize_layout(layout, set(self.commands.ids())) or default_layout()
+            save_layout(self.settings, layout)
+        self.ribbon.set_layout(layout)
 
     def _on_side_toggled(self, shown: bool) -> None:
         self.tabs.setVisible(shown)
@@ -405,8 +491,7 @@ class MainWindow(QMainWindow):
     def _on_document_changed(self) -> None:
         pl = self.page_list
         has = pl is not None and len(pl) > 0
-        for a in (self.act_save, self.act_append, self.act_rot_l, self.act_rot_r, self.act_delete,
-                  self.act_select_all, self.act_select_none):
+        for a in self._doc_commands:
             a.setEnabled(has)
         if self._saving:                      # 保存が終わるまで、二重には保存しない
             self.act_save.setEnabled(False)
@@ -850,6 +935,10 @@ class MainWindow(QMainWindow):
             on_finished=finished, on_error=failed, on_cancelled=cancelled,
             on_progress=lambda p: self.statusBar().showMessage(f"保存しています… {p.current}/{p.total}"),
         )
+
+    @property
+    def pageops_panel(self) -> PageOpsPanel:
+        return next(p for p in self.panels if isinstance(p, PageOpsPanel))
 
     @property
     def finish_panel(self) -> FinishPanel:
