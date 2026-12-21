@@ -1,26 +1,24 @@
 """自動更新の進み具合を見せるダイアログ（段階・ゲージ・速度・ひとこと解説）。
 
-更新は「ダウンロード → 確認と展開 → 再起動して差し替え」の 3 段階。何をしているかを段階ごとに言葉で出し、
-待っている間は解説（tips）を数秒おきに切り替える。ダウンロード中は中止できる。
+更新は「ダウンロード → 確認と展開 → 再起動して差し替え」の 3 段階。何をしているかを段階ごとに言葉で出す
+（下の解説は、段階が変わるたびに「いま動いていること」へ差し替わる）。ダウンロード中は中止できる。
 """
 
 from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
 STAGES = ("ダウンロード", "確認と展開", "再起動して差し替え")
 
-TIPS = (
-    "更新しても、開いている PDF や設定は消えません。原本のファイルにも触れません。",
-    "ダウンロードしたファイルは、配布元が示すハッシュ値と照合して、壊れていないことを確かめています。",
-    "新しい版は、いまのアプリのフォルダの中の一時フォルダ（_update）に展開してから差し替えます。",
-    "差し替えに失敗したときは、自動で元の版に戻して起動し直します。",
-    "更新の内容は、Release のページ（GitHub）で読めます。",
-    "終わると自動で再起動します。このダイアログは閉じなくて大丈夫です。",
-)
+# 今アプリの裏で何が動いているかの説明（段階が変わるたびに差し替える。読み切れなくてよい）
+NOW_CONNECT = "GitHub の Releases に接続して、新しい版のファイルを探しています。"
+NOW_DOWNLOAD = "新しい版のファイルを GitHub から受信しています。受信した分は、配布元が示すハッシュ値（SHA256）と突き合わせます。"
+NOW_EXTRACT = "受信が終わりました。ハッシュ値とサイズを確かめ、zip を、アプリのフォルダ内の一時フォルダ（_update）に展開しています。"
+NOW_RESTART = ("いまのアプリを終了し、裏で動く小さなバッチが _internal と exe を新しい版に入れ替えます。"
+               "失敗したときは元に戻して古い版を起動します。成功したら新しい版を起動します。")
 
 
 def format_size(n: float) -> str:
@@ -43,8 +41,7 @@ class UpdateDialog(QDialog):
         self.setMinimumWidth(460)
         self.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
         self._t0 = time.monotonic()
-        self._tip = 0
-        lay = QVBoxLayout(self)
+                lay = QVBoxLayout(self)
         lay.setSpacing(10)
         self.lbl_stage = QLabel()
         self.lbl_stage.setTextFormat(Qt.TextFormat.PlainText)
@@ -54,7 +51,7 @@ class UpdateDialog(QDialog):
         lay.addWidget(self.bar)
         self.lbl_detail = QLabel("接続しています…")
         lay.addWidget(self.lbl_detail)
-        self.lbl_tip = QLabel(TIPS[0])
+        self.lbl_tip = QLabel(NOW_CONNECT)
         self.lbl_tip.setWordWrap(True)
         self.lbl_tip.setStyleSheet("color: #555;")
         lay.addWidget(self.lbl_tip)
@@ -65,9 +62,6 @@ class UpdateDialog(QDialog):
         row.addWidget(self.btn_cancel)
         lay.addLayout(row)
         self._set_stage(0)
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._next_tip)
-        self._timer.start(5000)
 
     # --- 進み具合 -------------------------------------------------------
     def _set_stage(self, i: int) -> None:
@@ -80,8 +74,10 @@ class UpdateDialog(QDialog):
             self._set_stage(1)
             self.bar.setRange(0, 0)                  # 長さが読めない処理は行き来する表示
             self.lbl_detail.setText("ダウンロードを確認し、新しい版を展開しています…")
+            self.lbl_tip.setText(NOW_EXTRACT)
             self.btn_cancel.setEnabled(False)
             return
+        self.lbl_tip.setText(NOW_DOWNLOAD)
         done, total = p                                 # type: ignore[misc]
         if total:
             self.bar.setRange(0, 100)
@@ -98,17 +94,12 @@ class UpdateDialog(QDialog):
 
     def show_restarting(self) -> None:
         self._set_stage(2)
-        self._timer.stop()
         self.bar.setRange(0, 0)
         self.btn_cancel.setEnabled(False)
         self.lbl_detail.setText("アプリをいったん閉じて、新しい版に差し替えます。まもなく自動で起動します…")
-        self.lbl_tip.setText("数秒かかります。画面が一度消えますが、そのままお待ちください。")
+        self.lbl_tip.setText(NOW_RESTART)
 
     # --- 内部 -----------------------------------------------------------
-    def _next_tip(self) -> None:
-        self._tip = (self._tip + 1) % len(TIPS)
-        self.lbl_tip.setText(TIPS[self._tip])
-
     def _on_cancel(self) -> None:
         self.btn_cancel.setEnabled(False)
         self.lbl_detail.setText("中止しています…")
