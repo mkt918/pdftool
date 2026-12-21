@@ -41,7 +41,7 @@ class UpdateDialog(QDialog):
         self.setMinimumWidth(460)
         self.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
         self._t0 = time.monotonic()
-                lay = QVBoxLayout(self)
+        lay = QVBoxLayout(self)
         lay.setSpacing(10)
         self.lbl_stage = QLabel()
         self.lbl_stage.setTextFormat(Qt.TextFormat.PlainText)
