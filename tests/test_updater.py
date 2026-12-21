@@ -176,3 +176,19 @@ def test_download_cancel_removes_partial(tmp_path: Path, monkeypatch):
     seen = []
     updater.download_update(info, dest, seen.append)
     assert seen[-1] == (1000, 1000)
+
+
+def test_batch_flags_have_no_detached_process():
+    # DETACHED_PROCESS を併用すると、バッチが呼ぶコマンドのたびに黒い窓が開閉する
+    assert not updater._BAT_FLAGS & 0x00000008
+
+
+@needs_japanese_ansi
+def test_onefile_batch_does_not_launch_on_timeout(tmp_path: Path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(updater.subprocess, "Popen", lambda *a, **k: seen.setdefault("p", a))
+    exe = tmp_path / "Relier-onefile.exe"
+    updater.apply_onefile_and_restart(tmp_path / "_update.exe", exe)
+    bat = (tmp_path / "_pdftool_update.bat").read_bytes().decode("mbcs", "replace")
+    head, _, tail = bat.partition("exit /b 1")
+    assert "start" not in head and "start" in tail
