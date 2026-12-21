@@ -16,13 +16,14 @@ from pdftool.ui.ribbon_editor import RibbonEditorDialog
 def test_default_layout_uses_only_registered_commands(win: MainWindow):
     known = set(win.commands.ids())
     used = {i for t in DEFAULT_LAYOUT["tabs"] for g in t["groups"] for i in g["items"]} | set(DEFAULT_LAYOUT["quick"])
-    assert used <= known, used - known
+    assert used - {"|"} <= known, used - known
 
 
 def test_ribbon_shows_tabs_and_buttons(win: MainWindow):
-    assert win.ribbon.tab_titles() == ["ホーム", "ページ編集", "書き足し", "書き出し", "表示", "マイタブ"]
+    assert win.ribbon.tab_titles() == ["ホーム", "ページ編集", "書き足し", "書き出し", "マイタブ"]
     assert {"open", "save", "rot_l", "select_none"} <= set(win.ribbon.button_ids(0))
-    assert win.ribbon.quick_ids() == ["save", "undo", "redo"]
+    assert win.ribbon.quick_ids() == ["save", "undo", "redo", "viewer", "side", "ribbon_customize"]
+    assert "表示" not in win.ribbon.tab_titles()                 # 表示まわりは上の常時表示の行にある
 
 
 def test_ribbon_buttons_follow_document_state(win: MainWindow, tmp_path: Path):
@@ -76,10 +77,10 @@ def test_load_layout_recovers_from_broken_settings(tmp_path: Path, win: MainWind
 
 def test_editor_add_move_remove_rename_and_apply(win: MainWindow):
     dlg = RibbonEditorDialog(win.commands, win.ribbon.layout_data, win)
-    dlg.select_node(dlg.find_node("group", "マイグループ"))
+    dlg.select_node(dlg.find_node("group", "お気に入り項目"))
     assert dlg.add_command("rot_l") and dlg.add_command("rot_r")
     dlg.move_selected(-1)                                   # 右回転を左回転の前へ
-    dlg.select_node(dlg.find_node("group", "マイグループ"))
+    dlg.select_node(dlg.find_node("group", "お気に入り項目"))
     dlg.rename_selected("よく使う")
     dlg.select_node(dlg.find_node("quick", "クイックアクセス"))
     dlg.add_command("select_none")
@@ -104,7 +105,7 @@ def test_editor_remove_and_reset(win: MainWindow):
     dlg.reset_to_default()
     assert dlg.result_layout() == sanitize_layout(default_layout(), set(win.commands.ids()))
     win.apply_ribbon_layout(None)
-    assert win.ribbon.tab_titles() == ["ホーム", "ページ編集", "書き足し", "書き出し", "表示", "マイタブ"]
+    assert win.ribbon.tab_titles() == ["ホーム", "ページ編集", "書き足し", "書き出し", "マイタブ"]
     assert win.settings.value(SETTINGS_KEY, "") == ""
 
 
@@ -113,3 +114,41 @@ def test_editor_cannot_remove_quick_access_node(win: MainWindow):
     dlg.select_node(dlg.find_node("quick", "クイックアクセス"))
     dlg.remove_selected()
     assert dlg.find_node("quick", "クイックアクセス") is not None
+
+
+def test_every_default_command_has_an_icon(win: MainWindow):
+    from pdftool.ui.icons import icon_for
+
+    ids = {i for t in DEFAULT_LAYOUT["tabs"] for g in t["groups"] for i in g["items"]} | set(DEFAULT_LAYOUT["quick"])
+    for cid in ids:
+        cmd = win.commands.get(cid)
+        if cmd is None or cmd.is_widget:
+            continue
+        assert not icon_for(cid).isNull(), cid
+        assert not icon_for(cid).pixmap(32, 32).toImage().isNull()
+
+
+def test_separator_survives_editing(win: MainWindow):
+    dlg = RibbonEditorDialog(win.commands, win.ribbon.layout_data, win)
+    assert dlg.result_layout()["quick"] == DEFAULT_LAYOUT["quick"]
+
+
+def test_old_v1_layout_is_ignored(win: MainWindow):
+    win.settings.setValue("ribbon_layout_v1", json.dumps({"tabs": [{"title": "旧", "groups": []}]}))
+    assert load_layout(win.settings, set(win.commands.ids()))["tabs"][0]["title"] == "ホーム"
+
+
+def test_side_panel_is_hidden_until_a_ribbon_item_opens_it(win: MainWindow, tmp_path: Path):
+    from pdftool.ui.main_window import MainWindow as MW
+
+    fresh = MW()                                              # 本番どおりの起動直後
+    assert not fresh.act_side.isChecked() and fresh.tabs.isHidden()
+    fresh.thumb_worker.stop()
+    win.act_side.setChecked(False)
+    assert not win.tabs.isVisible()
+    win.open_pdf(make_blank_pdf(tmp_path / "p.pdf", pages=2))
+    assert not win.tabs.isVisible()                          # 文書を開いただけでは出ない
+    win.commands.get("panel_export").action.trigger()
+    assert win.tabs.isVisible() and win.tabs.currentWidget() is win.tabs.widget(0)
+    win.commands.get("stamp_number").action.trigger()
+    assert win.tabs.isVisible() and win.tabs.currentWidget() is win.page_edit

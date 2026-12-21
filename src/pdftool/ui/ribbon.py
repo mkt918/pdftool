@@ -11,7 +11,7 @@ from __future__ import annotations
 import copy
 import json
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -24,12 +24,15 @@ from PySide6.QtWidgets import (
 )
 
 from pdftool.ui.commands import CommandRegistry
+from pdftool.ui.icons import icon_for
 
-SETTINGS_KEY = "ribbon_layout_v1"
+SETTINGS_KEY = "ribbon_layout_v2"      # v1（表示タブのある旧配置）は読み捨てて、新しい初期配置から始める
+SEPARATOR = "|"                        # 並びの中の縦線（命令ではない）
 COLLAPSED_KEY = "ribbon_collapsed"
 
 DEFAULT_LAYOUT: dict = {
-    "quick": ["save", "undo", "redo"],
+    # 1 行目は常に見える（どのタブを開いていても）。表示まわりの操作もここに置く
+    "quick": ["save", "undo", "redo", "|", "viewer", "side", "|", "thumb_size", "tab_position", "|", "ribbon_customize"],
     "tabs": [
         {"title": "ホーム", "groups": [
             {"title": "ファイル", "items": ["open", "append", "save", "close_tab"]},
@@ -51,12 +54,8 @@ DEFAULT_LAYOUT: dict = {
             {"title": "軽くする", "items": ["panel_compress"]},
             {"title": "まとめて", "items": ["panel_batch"]},
         ]},
-        {"title": "表示", "groups": [
-            {"title": "表示", "items": ["viewer", "side", "thumb_size", "tab_position"]},
-            {"title": "リボン", "items": ["ribbon_collapse", "ribbon_customize"]},
-        ]},
         {"title": "マイタブ", "groups": [
-            {"title": "マイグループ", "items": []},
+            {"title": "お気に入り項目", "items": []},
         ]},
     ],
 }
@@ -78,13 +77,13 @@ def sanitize_layout(data, known: set[str]) -> dict | None:
         for g in t["groups"]:
             if not isinstance(g, dict) or not isinstance(g.get("title"), str) or not isinstance(g.get("items"), list):
                 continue
-            items = [i for i in g["items"] if isinstance(i, str) and i in known]
+            items = [i for i in g["items"] if isinstance(i, str) and (i in known or i == SEPARATOR)]
             groups.append({"title": g["title"], "items": items})
         tabs.append({"title": t["title"], "groups": groups})
     if not tabs:
         return None
     quick = data.get("quick", [])
-    quick = [i for i in quick if isinstance(i, str) and i in known] if isinstance(quick, list) else []
+    quick = [i for i in quick if isinstance(i, str) and (i in known or i == SEPARATOR)] if isinstance(quick, list) else []
     return {"quick": quick, "tabs": tabs}
 
 
@@ -109,6 +108,13 @@ def reset_layout(settings) -> None:
     settings.remove(SETTINGS_KEY)
 
 
+class _FullTabBar(QTabBar):
+    """タブの文字が切れないよう、必要な幅を最小幅にする（幅が足りないときはウィンドウ側を広げる）。"""
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+
 class RibbonBar(QWidget):
     """リボン本体。レイアウトを渡すと組み立てる。折りたたむとタブの行だけになる。"""
 
@@ -119,12 +125,22 @@ class RibbonBar(QWidget):
         self.registry = registry
         self.layout_data = layout
         self.setObjectName("ribbon")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(
-            "#ribbon { background: #f3f4f6; }"
-            "#ribbon QToolButton { padding: 4px 10px; min-height: 34px; border: 1px solid transparent; border-radius: 4px; }"
-            "#ribbon QToolButton:hover { background: #e5e7eb; border-color: #d1d5db; }"
-            "#ribbon QToolButton:checked { background: #dbeafe; border-color: #93c5fd; }"
-            "#ribbon QToolButton:disabled { color: #9ca3af; }"
+            # 暗い配色（Office のダークモード風）。ボタンは明るい文字、選択中は青、押せないものは暗い灰色
+            "#ribbon { background: #2b2d31; }"
+            "#ribbon QLabel { background: transparent; }"
+            "#ribbonPage { background: #3a3c42; border-radius: 6px; }"
+            "#ribbon QToolButton { color: #f3f4f6; background: transparent; padding: 4px 8px; border: 1px solid transparent;"
+            " border-radius: 5px; }"
+            "#ribbon QToolButton:hover { background: #4b4e56; border-color: #5b5f69; }"
+            "#ribbon QToolButton:pressed { background: #55596a; }"
+            "#ribbon QToolButton:checked { background: #1e3a8a; border-color: #3b82f6; }"
+            "#ribbon QToolButton:disabled { color: #7b8089; }"
+            "#ribbonTabs::tab { color: #c9ccd3; background: transparent; padding: 6px 14px; margin-right: 2px; border: none;"
+            " border-bottom: 2px solid transparent; }"
+            "#ribbonTabs::tab:hover { color: #ffffff; }"
+            "#ribbonTabs::tab:selected { color: #ffffff; border-bottom: 2px solid #60a5fa; }"
         )
         outer = QVBoxLayout(self)
         outer.setContentsMargins(6, 2, 6, 2)
@@ -135,13 +151,17 @@ class RibbonBar(QWidget):
         outer.addLayout(self.quick_row)
         # 2 行目: タブ + 折りたたみ
         tab_row = QHBoxLayout()
-        self.tab_bar = QTabBar()
+        self.tab_bar = _FullTabBar()
+        self.tab_bar.setObjectName("ribbonTabs")
+        self.tab_bar.setUsesScrollButtons(False)
+        self.tab_bar.setElideMode(Qt.TextElideMode.ElideNone)
         self.tab_bar.setDrawBase(False)
         self.tab_bar.setExpanding(False)
         tab_row.addWidget(self.tab_bar)
         tab_row.addStretch(1)
         self.collapse_btn = QToolButton()
         self.collapse_btn.setAutoRaise(True)
+        self.collapse_btn.setStyleSheet("color: #f3f4f6;")
         self.collapse_btn.setToolTip("リボンを折りたたむ／広げる")
         self.collapse_btn.clicked.connect(lambda: self.set_collapsed(not self.collapsed))
         tab_row.addWidget(self.collapse_btn)
@@ -158,25 +178,47 @@ class RibbonBar(QWidget):
         self._update_collapse_text()
 
     # -- 組み立て -------------------------------------------------------------
-    def _make_button(self, cid: str) -> QWidget | None:
+    QUICK_ICON_ONLY = {"save", "undo", "redo"}      # 1 行目で、文字を出さずアイコンだけにする命令
+
+    def _make_button(self, cid: str, quick: bool = False) -> QWidget | None:
+        if cid == SEPARATOR:
+            sep = QFrame()
+            sep.setFrameShape(QFrame.Shape.VLine)
+            sep.setStyleSheet("color: #55585f;")
+            return sep
         cmd = self.registry.get(cid)
         if cmd is None:
             return None
         if cmd.is_widget:
             box = QWidget()
-            v = QVBoxLayout(box)
-            v.setContentsMargins(4, 2, 4, 2)
-            v.setSpacing(0)
+            if quick:                              # 1 行目: 「サムネイル [大]」のように横に並べる
+                v = QHBoxLayout(box)
+                v.setContentsMargins(2, 0, 2, 0)
+                v.setSpacing(4)
+            else:
+                v = QVBoxLayout(box)
+                v.setContentsMargins(4, 2, 4, 2)
+                v.setSpacing(0)
             cap = QLabel(cmd.text)
-            cap.setStyleSheet("color: #6b7280; font-size: 11px;")
+            cap.setStyleSheet("color: #c9ccd3; font-size: 11px;")
             v.addWidget(cap)
             v.addWidget(cmd.widget)
             cmd.widget.show()
             self._widgets_in_use.append(cmd.widget)
             return box
         b = QToolButton()
+        if cmd.action.icon().isNull():             # ボタンに直接付けると、命令の有効・無効が変わるたびに消える
+            cmd.action.setIcon(icon_for(cid))
         b.setDefaultAction(cmd.action)
-        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        if quick:
+            b.setIconSize(QSize(20, 20))
+            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly if cid in self.QUICK_ICON_ONLY
+                                 else Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            b.setStyleSheet("QToolButton { padding: 2px 6px; }")
+        else:
+            b.setIconSize(QSize(30, 30))
+            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            b.setMinimumWidth(62)
         b.setToolTip(cmd.action.toolTip() or cmd.text)
         b.setProperty("commandId", cid)
         return b
@@ -205,17 +247,17 @@ class RibbonBar(QWidget):
         self.layout_data = layout
         self._clear()
         for cid in layout.get("quick", []):
-            w = self._make_button(cid)
+            w = self._make_button(cid, quick=True)
             if w is not None:
-                if isinstance(w, QToolButton):
-                    w.setStyleSheet("QToolButton { min-height: 22px; padding: 1px 8px; }")   # 上の 1 行は低く
                 self.quick_row.addWidget(w)
         self.quick_row.addStretch(1)
         for tab in layout["tabs"]:
             self.tab_bar.addTab(tab["title"])
             page = QWidget()
+            page.setObjectName("ribbonPage")
+            page.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
             row = QHBoxLayout(page)
-            row.setContentsMargins(0, 2, 0, 2)
+            row.setContentsMargins(4, 4, 4, 2)
             row.setSpacing(0)
             for g in tab["groups"]:
                 row.addWidget(self._make_group(g))
@@ -237,10 +279,14 @@ class RibbonBar(QWidget):
             w = self._make_button(cid)
             if w is not None:
                 row.addWidget(w)
+        if not group["items"]:                      # 空のグループでも、あることと入れ方が分かるように
+            hint = QLabel("「リボンの編集」でボタンを追加")
+            hint.setStyleSheet("color: #9ca3af; padding: 18px 8px;")
+            row.addWidget(hint)
         v.addLayout(row)
         cap = QLabel(group["title"])
         cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        cap.setStyleSheet("color: #6b7280; font-size: 11px;")
+        cap.setStyleSheet("color: #c9ccd3; font-size: 11px;")
         v.addWidget(cap)
         outer = QFrame()
         h = QHBoxLayout(outer)
@@ -249,7 +295,7 @@ class RibbonBar(QWidget):
         h.addWidget(frame)
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.VLine)
-        sep.setStyleSheet("color: #d1d5db;")
+        sep.setStyleSheet("color: #55585f;")
         h.addWidget(sep)
         return outer
 

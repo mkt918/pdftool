@@ -117,6 +117,7 @@ def win(app, tmp_path: Path):
 
     # ドロップ時の選択ダイアログも潰す。既定は「該当場所に挿入」（該当場所が無ければ末尾）
     w._ask_drop_choice = lambda n, at: DropChoice.AT if at is not None else DropChoice.TAIL
+    w.act_side.setChecked(True)  # 本番は起動時に右パネルを隠すが、既存のテストはパネルが見えている前提で書いてある
     w.resize(1000, 700)
     w.show()
     yield w

@@ -284,7 +284,7 @@ class MainWindow(QMainWindow):
         # 右端のパネルの出し入れ。いま押すと何が起きるかを文字と矢印で示す
         self.act_side = QAction(self)
         self.act_side.setCheckable(True)
-        self.act_side.setChecked(True)
+        self.act_side.setChecked(False)           # 起動時は隠す。リボンで該当の項目を押したときに開く
         self.act_side.setShortcut(QKeySequence("Ctrl+B"))
         self.act_side.toggled.connect(self._on_side_toggled)
         self.commands.add_action("side", self.act_side, "パネルの表示")
@@ -310,7 +310,7 @@ class MainWindow(QMainWindow):
         self.commands.add_widget("tab_position", "文書タブの位置", self.tab_pos_combo)
         saved_pos = self.settings.value("doc_tab_position", "top")
         self.set_doc_tab_position(saved_pos if saved_pos in ("top", "left") else "top")
-        self._on_side_toggled(True)
+        self._on_side_toggled(False)
         for cmd in self.commands:                  # リボンから外した・折りたたんだときも、ショートカットは常に効く
             if cmd.action is not None:
                 self.addAction(cmd.action)
