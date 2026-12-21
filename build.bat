@@ -1,5 +1,5 @@
 @echo off
-rem Build the app folder (dist\PDFユーティリティ\ with the .exe and _internal) using PyInstaller.
+rem Build the app folder (dist\Relier\ with the .exe and _internal) using PyInstaller.
 rem Note: English-only messages here for the same reason as run.bat
 rem (cmd.exe's UTF-8 batch handling is unreliable).
 

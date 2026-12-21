@@ -4,12 +4,13 @@
   1. src/pdftool/__init__.py の __version__ を書き換える
   2. テスト → exe ビルド（pdftool.spec）
   3. コミット・タグ・push
-  4. dist のアプリのフォルダを PDFUtility.zip にまとめて Release に添付
+  4. dist のアプリのフォルダを Relier.zip（と旧名の PDFUtility.zip）にまとめて Release に添付
 """
 
 from __future__ import annotations
 
 import re
+import shutil
 import zipfile
 import subprocess
 import sys
@@ -18,8 +19,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 INIT = ROOT / "src" / "pdftool" / "__init__.py"
 PY = ROOT / ".venv" / "Scripts" / "python.exe"
-ASSET = "PDFUtility.zip"
-APP_DIR = ROOT / "dist" / "PDFユーティリティ"     # pdftool.spec の COLLECT の出力
+ASSET = "Relier.zip"
+LEGACY_ASSET = "PDFUtility.zip"     # v0.6.1 以前の自動更新が探す名前。同じ中身を添付して橋渡しする
+APP_DIR = ROOT / "dist" / "Relier"     # pdftool.spec の COLLECT の出力
 
 
 def run(*cmd: str) -> None:
@@ -51,12 +53,14 @@ def main() -> int:
     run(str(ROOT / ".venv" / "Scripts" / "pyinstaller.exe"), "--noconfirm", "pdftool.spec")
     asset = ROOT / "dist" / ASSET
     make_zip(APP_DIR, asset)
-    print(f"添付する zip: {asset.name} ({asset.stat().st_size:,} バイト)")
+    legacy = ROOT / "dist" / LEGACY_ASSET
+    shutil.copyfile(asset, legacy)
+    print(f"添付する zip: {asset.name} ({asset.stat().st_size:,} バイト) と旧名 {legacy.name}")
     run("git", "add", "-A")
     run("git", "commit", "-m", f"v{ver}")
     run("git", "tag", f"v{ver}")
     run("git", "push", "origin", "HEAD", "--tags")
-    run("gh", "release", "create", f"v{ver}", str(asset), "--title", f"v{ver}", "--notes", notes)
+    run("gh", "release", "create", f"v{ver}", str(asset), str(legacy), "--title", f"v{ver}", "--notes", notes)
     print(f"公開しました: v{ver}")
     return 0
 

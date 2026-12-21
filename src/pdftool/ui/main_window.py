@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QCoreApplication, QSettings, QSize, Qt, QThreadPool, QUrl
+from PySide6.QtCore import QCoreApplication, QSettings, QSize, Qt, QThreadPool, QTimer, QUrl
 from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QDragEnterEvent, QDropEvent, QImage, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -58,6 +58,7 @@ from pdftool.ui.ribbon import (
     save_layout,
 )
 from pdftool.ui.ribbon_editor import RibbonEditorDialog
+from pdftool.ui.update_dialog import UpdateDialog
 from pdftool.ui.drop_dialog import DropChoice, DropChoiceDialog
 from pdftool.ui.panels.base import PanelBase
 from pdftool.ui.preview_dialog import PagePreviewDialog
@@ -74,7 +75,7 @@ from pdftool.utils import updater
 from pdftool.utils.gs_locator import find_ghostscript, ghostscript_version
 from pdftool.utils.worker import ThumbnailWorker, Worker, pil_to_qimage
 
-APP_TITLE = "PDF ユーティリティ"
+APP_TITLE = "Relier"
 
 
 def _render_ref_image(ref, password: str | None, dpi: int = 110) -> QImage:
@@ -436,36 +437,35 @@ class MainWindow(QMainWindow):
         if not updater.is_frozen():
             QMessageBox.information(self, "更新", "開発実行中は自動更新できません（exe 版で使えます）。")
             return
-        if updater.is_onefile():
-            QMessageBox.information(
-                self, "更新",
-                f"1 ファイル版は自動更新できません。\n次のページから v{info.version} の exe をダウンロードして入れ替えてください。\n\n"
-                f"{updater.RELEASES_URL}")
-            QDesktopServices.openUrl(QUrl(updater.RELEASES_URL))
-            return
+        onefile = updater.is_onefile()
         if self.has_unsaved() and not self._confirm_discard("更新する"):
             return
         if not self._confirm("更新", f"v{info.version} をダウンロードして、アプリを再起動します。", "更新して再起動"):
             return
         exe = Path(sys.executable)
         self.btn_update.setEnabled(False)
+        dlg = UpdateDialog(info.version, self)
 
-        def progress(p) -> None:
-            done, total = p
-            self.btn_update.setText(f"ダウンロード中… {done * 100 // total}%" if total else "ダウンロード中…")
-
-        def finished(path) -> None:
-            updater.apply_and_restart(Path(path), exe)
-            self._force_quit = True
-            QApplication.quit()
-
-        def failed(msg: str, _e) -> None:
+        def restore_button() -> None:
+            dlg.close()
             self.btn_update.setEnabled(True)
             self.btn_update.setText(f"新しい版 v{info.version} に更新")
+
+        def finished(path) -> None:
+            (updater.apply_onefile_and_restart if onefile else updater.apply_and_restart)(Path(path), exe)
+            dlg.show_restarting()                    # 差し替えの段階を見せてから終了する
+            self._force_quit = True
+            QTimer.singleShot(1500, QApplication.quit)
+
+        def failed(msg: str, _e) -> None:
+            restore_button()
             self.show_error(f"更新に失敗しました。\n{msg}")
 
-        self.run_worker(updater.prepare_update, info, exe.parent,
-                        on_finished=finished, on_error=failed, on_progress=progress)
+        w = self.run_worker(updater.prepare_onefile_update if onefile else updater.prepare_update, info, exe.parent,
+                            on_finished=finished, on_error=failed, on_progress=dlg.on_progress,
+                            on_cancelled=lambda *_: restore_button())
+        dlg.cancel_requested.connect(w.cancel)
+        dlg.open()
 
     def _update_gs_label(self) -> None:
         if self.gs_path:

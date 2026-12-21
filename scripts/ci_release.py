@@ -1,8 +1,8 @@
 """GitHub Actions（.github/workflows/release.yml）から使うリリース用の小道具。
 
-PC の release.py と同じ成果物を作る（自動更新が見る資産名 PDFUtility.zip とその中身の形は変えない）。
+PC の release.py と同じ成果物を作る（自動更新が見る資産名 Relier.zip と、v0.6.1 以前向けの旧名 PDFUtility.zip を同じ中身で作る）。
   bump VER        : 版番号の形と、今の版より新しいことを確かめて __init__.py を書き換える
-  package         : dist のアプリのフォルダを PDFUtility.zip にまとめ、1 ファイル版の exe があるか確かめる
+  package         : dist のアプリのフォルダを Relier.zip にまとめ（旧名の同一コピーも作る）、1 ファイル版の exe があるか確かめる
   notes VER IN OUT: 更新内容（IN）に、前の版からの変更の一覧（マージした PR とコミット）と
                     「ダウンロード」の案内を足して Release の本文（OUT）を作る
 """
@@ -10,6 +10,7 @@ PC の release.py と同じ成果物を作る（自動更新が見る資産名 P
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -17,10 +18,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from release import APP_DIR, ASSET, INIT, ROOT, make_zip  # noqa: E402
-from pdftool.utils.updater import ASSET_NAME, parse_version  # noqa: E402
+from release import APP_DIR, ASSET, INIT, LEGACY_ASSET, ROOT, make_zip  # noqa: E402
+from pdftool.utils.updater import ASSET_NAME, LEGACY_ASSET_NAME, ONEFILE_ASSET_NAME, parse_version  # noqa: E402
 
-ONEFILE = "PDFUtility-onefile.exe"     # pdftool_onefile.spec の出力名
+ONEFILE = "Relier-onefile.exe"     # pdftool_onefile.spec の出力名
 REPO_URL = "https://github.com/mkt918/pdftool"
 _VERSION_COMMIT = re.compile(r"v\d+\.\d+\.\d+")
 _PR_SUFFIX = re.compile(r"\s*\(#(\d+)\)$")
@@ -46,16 +47,20 @@ def bump(ver: str) -> None:
 
 
 def package() -> None:
-    if ASSET != ASSET_NAME:          # 自動更新が探す名前とずれたら公開しない
-        raise SystemExit(f"添付名 {ASSET} が updater の {ASSET_NAME} と一致しません")
+    if (ASSET, LEGACY_ASSET) != (ASSET_NAME, LEGACY_ASSET_NAME):     # 自動更新が探す名前とずれたら公開しない
+        raise SystemExit(f"添付名 {ASSET}/{LEGACY_ASSET} が updater の {ASSET_NAME}/{LEGACY_ASSET_NAME} と一致しません")
     if not (APP_DIR / "_internal" / "gs" / "bin").is_dir():
         raise SystemExit("ビルド結果に Ghostscript が同梱されていません（_internal/gs/bin が無い）")
+    if ONEFILE != ONEFILE_ASSET_NAME:
+        raise SystemExit(f"1 ファイル版の名前 {ONEFILE} が updater の {ONEFILE_ASSET_NAME} と一致しません")
     asset = ROOT / "dist" / ASSET
     make_zip(APP_DIR, asset)
+    legacy = ROOT / "dist" / LEGACY_ASSET
+    shutil.copyfile(asset, legacy)
     onefile = ROOT / "dist" / ONEFILE
     if not onefile.is_file():
         raise SystemExit(f"1 ファイル版が見つかりません: {onefile}")
-    for f in (asset, onefile):
+    for f in (asset, legacy, onefile):
         print(f"{f.name}: {f.stat().st_size:,} バイト")
 
 
@@ -129,8 +134,9 @@ def notes(ver: str, src: Path, out: Path) -> None:
     dist = ROOT / "dist"
     body += (
         "\n\n## ダウンロード\n"
-        f"- {ASSET}（約{_mb(dist / ASSET)}MB・推奨）: 展開してフォルダ内の PDFユーティリティ.exe を起動。自動更新できます。\n"
-        f"- {ONEFILE}（約{_mb(dist / ONEFILE)}MB）: 1ファイル版。そのまま起動できますが起動が遅め（数秒）で、自動更新はできません。\n"
+        f"- {ASSET}（約{_mb(dist / ASSET)}MB・推奨）: 展開してフォルダ内の Relier.exe を起動。自動更新できます。\n"
+        f"- {LEGACY_ASSET}: {ASSET} と同じ中身。v0.6.1 以前の自動更新用で、手でダウンロードする必要はありません。\n"
+        f"- {ONEFILE}（約{_mb(dist / ONEFILE)}MB）: 1ファイル版。そのまま起動できますが起動が遅め（数秒）です。この名前（Relier-onefile.exe）の版からはこの版も自動更新できます。\n"
         "- 「Source code」はソースのみでアプリは入っていません。\n"
     )
     out.write_text(body, encoding="utf-8")

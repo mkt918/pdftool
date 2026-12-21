@@ -50,13 +50,13 @@ pyz = PYZ(a.pure)
 
 # フォルダ形式（onedir）で作る。onefile は起動のたびに全体（Ghostscript 含め数百MB）を
 # 一時フォルダへ展開し、Defender の検査も毎回走って起動が遅かったため。
-# 出力: dist/PDFユーティリティ/{PDFユーティリティ.exe, _internal/}
+# 出力: dist/Relier/{Relier.exe, _internal/}
 exe = EXE(
     pyz,
     a.scripts,
     [],
     exclude_binaries=True,
-    name='PDFユーティリティ',
+    name='Relier',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -75,5 +75,5 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name='PDFユーティリティ',
+    name='Relier',
 )

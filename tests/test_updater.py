@@ -56,6 +56,34 @@ def test_check_latest_finds_asset():
     assert updater.check_latest("0.1.0", opener=_opener({"tag_name": "v9.0.0", "assets": []})) is None
 
 
+def test_check_latest_falls_back_to_legacy_asset_name():
+    data = {"tag_name": "v9.0.0", "assets": [
+        {"name": updater.LEGACY_ASSET_NAME, "browser_download_url": "https://e/old.zip", "size": 5},
+    ]}
+    info = updater.check_latest("0.1.0", opener=_opener(data))
+    assert info and info.url == "https://e/old.zip"
+
+
+def test_asset_names_match_release_script():
+    sys_path = str(Path(__file__).resolve().parent.parent / "scripts")
+    import sys
+    sys.path.insert(0, sys_path)
+    try:
+        import release
+    finally:
+        sys.path.remove(sys_path)
+    assert (release.ASSET, release.LEGACY_ASSET) == (updater.ASSET_NAME, updater.LEGACY_ASSET_NAME)
+
+
+def test_check_latest_onefile_picks_exe_asset():
+    data = {"tag_name": "v9.0.0", "assets": [
+        {"name": updater.ASSET_NAME, "browser_download_url": "https://e/x.zip"},
+        {"name": updater.ONEFILE_ASSET_NAME, "browser_download_url": "https://e/one.exe"},
+    ]}
+    assert updater.check_latest("0.1.0", opener=_opener(data), onefile=True).url == "https://e/one.exe"
+    assert updater.check_latest("0.1.0", opener=_opener(data), onefile=False).url == "https://e/x.zip"
+
+
 def _make_release_zip(path: Path, version: str) -> None:
     """release.py と同じ形（フォルダ名ごと）の zip を作る。"""
     with zipfile.ZipFile(path, "w") as z:
@@ -131,3 +159,20 @@ def test_is_onefile_only_when_frozen_without_internal(tmp_path: Path, monkeypatc
     assert updater.is_onefile()                     # 隣に _internal が無い
     (tmp_path / "_internal").mkdir()
     assert not updater.is_onefile()                 # フォルダ形式
+
+
+class _Body(_Resp):
+    headers: dict = {}
+
+
+def test_download_cancel_removes_partial(tmp_path: Path, monkeypatch):
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _Body(b"x" * 1000))
+    info = updater.UpdateInfo("9.0.0", "https://e/x.zip", 1000, None, "")
+    dest = tmp_path / "u.zip"
+    with pytest.raises(updater.UpdateCancelled):
+        updater.download_update(info, dest, cancel=lambda: True)
+    assert not dest.exists()
+    seen = []
+    updater.download_update(info, dest, seen.append)
+    assert seen[-1] == (1000, 1000)
