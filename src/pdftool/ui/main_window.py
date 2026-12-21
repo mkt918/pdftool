@@ -239,6 +239,28 @@ class MainWindow(QMainWindow):
                 self._doc_commands.append(a)
             return a
 
+        self._open_cmd: str | None = None          # 右パネルを開いているリボンの命令 id（トグルボタンの ON 表示用）
+        self._toggle_cmds: dict[str, QAction] = {}
+
+        def toggle(cid: str, text: str, opener: Callable, tip: str | None = None, closer: Callable | None = None,
+                   needs_doc: bool = False) -> QAction:
+            """右パネルを開く命令。押すと開いて ON、もう一度押すと閉じて OFF（クリックで即実行する命令には使わない）。"""
+            def slot(checked: bool) -> None:
+                if checked:
+                    opener()
+                    self._open_cmd = cid
+                else:
+                    if closer:
+                        closer()
+                    self.act_side.setChecked(False)
+                self._sync_toggles()
+            a = act(cid, text, lambda: None, None, tip, needs_doc)
+            a.triggered.disconnect()
+            a.setCheckable(True)
+            a.triggered.connect(slot)
+            self._toggle_cmds[cid] = a
+            return a
+
         self.act_open = act("open", "開く", self.open_dialog, "Ctrl+O", "PDF・画像を新しいタブで開く")
         self.act_append = act("append", "結合…", self.append_dialog, None, "別の PDF を末尾に結合する")
         self.act_save = act("save", "保存", self.save_dialog, "Ctrl+S", "編集結果を新しい PDF として保存する")
@@ -268,41 +290,46 @@ class MainWindow(QMainWindow):
 
         # ページ編集・仕上げ・書き出しへの入口（右のパネルを開いて、その項目へ）
         pageops, finish = self.pageops_panel, self.finish_panel
-        act("panel_pageedit", "ページ編集", lambda: self._open_section("ops_all", "ページ編集"), None,
-            "ページ編集の項目をすべて出す")
+        toggle("panel_pageedit", "ページ編集", lambda: self._open_section("ops_all", "ページ編集"),
+               "ページ編集の項目をすべて出す／閉じる")
         act("insert_pdf", "PDF を挿入…", lambda: (self._open_section("insert", "PDF を挿入"), pageops._insert_pdf()),
             None, "選択ページの前に PDF を挿入する", needs_doc=True)
-        act("halve", "ページを分ける", lambda: self._open_section("halve", "ページを半分に分ける"), None,
-            "見開きなどを左右（上下）2 ページに分ける設定を開く", needs_doc=True)
-        act("split", "分割", lambda: self._open_section("split", "分割"), None,
-            "選んだページを別の PDF にする・1 ページずつに分ける", needs_doc=True)
-        act("blank", "白紙を探す", lambda: self._open_section("blank", "白紙ページの検出"), None,
-            "白紙のページを探して選ぶ", needs_doc=True)
-        act("trim", "トリミング", lambda: self._open_section("trim", "余白のトリミング"), None,
-            "ページの余白を切り取る", needs_doc=True)
-        act("stamp_number", "ページ番号", lambda: self._goto_finish_box("number", "ページ番号", finish.num_box), None,
-            "ページ番号を入れる設定へ", needs_doc=True)
-        act("stamp_watermark", "透かし", lambda: self._goto_finish_box("watermark", "透かし", finish.wm_box), None,
-            "透かし文字を入れる設定へ", needs_doc=True)
-        act("stamp_label", "ラベル", lambda: self._goto_finish_box("label", "ラベル（スタンプ）", finish.lb_box), None,
-            "ラベル（スタンプ）を入れる設定へ", needs_doc=True)
-        act("impose", "面付け", lambda: self._goto_finish_box("impose", "面付け", finish.im_box), None,
-            "2in1・4in1 の設定へ", needs_doc=True)
+        toggle("halve", "ページを分ける", lambda: self._open_section("halve", "ページを半分に分ける"),
+               "見開きなどを左右（上下）2 ページに分ける設定を開く／閉じる", needs_doc=True)
+        toggle("split", "分割", lambda: self._open_section("split", "分割"),
+               "選んだページを別の PDF にする・1 ページずつに分ける設定を開く／閉じる", needs_doc=True)
+        toggle("blank", "白紙を探す", lambda: self._open_section("blank", "白紙ページの検出"),
+               "白紙のページを探して選ぶ設定を開く／閉じる", needs_doc=True)
+        toggle("trim", "トリミング", lambda: self._open_section("trim", "余白のトリミング"),
+               "ページの余白を切り取る設定を開く／閉じる", needs_doc=True)
+        toggle("stamp_number", "ページ番号", lambda: self._goto_finish_box("number", "ページ番号", finish.num_box),
+               "ページ番号を入れる設定を開く（もう一度押すと閉じて、入れない設定に戻す）",
+               closer=lambda: finish.num_box.setChecked(False), needs_doc=True)
+        toggle("stamp_watermark", "透かし", lambda: self._goto_finish_box("watermark", "透かし", finish.wm_box),
+               "透かし文字を入れる設定を開く（もう一度押すと閉じて、入れない設定に戻す）",
+               closer=lambda: finish.wm_box.setChecked(False), needs_doc=True)
+        toggle("stamp_label", "ラベル", lambda: self._goto_finish_box("label", "ラベル（スタンプ）", finish.lb_box),
+               "ラベル（スタンプ）を入れる設定を開く（もう一度押すと閉じて、入れない設定に戻す）",
+               closer=lambda: finish.lb_box.setChecked(False), needs_doc=True)
+        toggle("impose", "面付け", lambda: self._goto_finish_box("impose", "面付け", finish.im_box),
+               "2in1・4in1 の設定を開く（もう一度押すと閉じて、面付けしない設定に戻す）",
+               closer=lambda: finish.im_box.setChecked(False), needs_doc=True)
         act("redact", "墨消し…", lambda: (self._open_section("redact", "墨消し"), finish._edit_redactions()), None,
             "黒塗りする範囲を指定する", needs_doc=True)
-        act("ink", "書き込み", lambda: (self._open_section("ink", "書き込み"), self.act_viewer.setChecked(True)), None,
-            "ビューアでペン・蛍光ペンを使う", needs_doc=True)
+        toggle("ink", "書き込み", lambda: (self._open_section("ink", "書き込み"), self.act_viewer.setChecked(True)),
+               "ビューアでペン・蛍光ペンを使う／やめる", needs_doc=True)
         act("finish_preview", "プレビュー", lambda: (self._open_section("finish_all", "書き足して保存"), finish._preview()),
             None, "仕上がりを確認する（ファイルは作りません）", needs_doc=True)
         act("finish_save", "新しい PDF として保存",
             lambda: (self._open_section("finish_all", "書き足して保存"), finish._run()), None,
             "ページ番号・墨消しなどを反映して新しい PDF にする", needs_doc=True)
         act("finish_cancel", "仕上げをキャンセル", lambda: finish._cancel(), None, None)
-        act("panel_export", "画像書き出し", lambda: self._open_panel(self.tabs.widget(0), "画像書き出し"), None,
-            "ページを PNG・JPEG に書き出す")
-        act("panel_compress", "圧縮", lambda: self._open_panel(self.tabs.widget(1), "圧縮"), None, "PDF を軽くする")
-        act("panel_batch", "バッチ", lambda: self._open_panel(self.tabs.widget(3), "バッチ処理"), None,
-            "フォルダ内の PDF をまとめて処理する")
+        toggle("panel_export", "画像書き出し", lambda: self._open_panel(self.tabs.widget(0), "画像書き出し"),
+               "ページを PNG・JPEG に書き出す設定を開く／閉じる")
+        toggle("panel_compress", "圧縮", lambda: self._open_panel(self.tabs.widget(1), "圧縮"),
+               "PDF を軽くする設定を開く／閉じる")
+        toggle("panel_batch", "バッチ", lambda: self._open_panel(self.tabs.widget(3), "バッチ処理"),
+               "フォルダ内の PDF をまとめて処理する設定を開く／閉じる")
 
         self.act_viewer = QAction("ビューア", self)
         self.act_viewer.setCheckable(True)
@@ -356,8 +383,10 @@ class MainWindow(QMainWindow):
         if panel is None:
             return
         self.side_title.setText(title or getattr(panel, "title", ""))
+        self._open_cmd = None                      # どの命令で開いたかは、呼んだ側（トグルボタン）が後で決める
         self.act_side.setChecked(True)
         self.show_panel(panel)
+        self._sync_toggles()
 
     def _open_section(self, key: str, title: str) -> None:
         """「ページ編集」パネルの中の、key の項目だけを出す（ops_all / finish_all は項目のまとまり）。"""
@@ -385,8 +414,19 @@ class MainWindow(QMainWindow):
             save_layout(self.settings, layout)
         self.ribbon.set_layout(layout)
 
+    def _sync_toggles(self) -> None:
+        """リボンのトグルボタンの ON/OFF を、いま右パネルに出ているものに合わせる（パネルを隠していれば全部 OFF）。"""
+        shown = self.act_side.isChecked()
+        for cid, a in self._toggle_cmds.items():
+            a.blockSignals(True)
+            a.setChecked(shown and cid == self._open_cmd)
+            a.blockSignals(False)
+
     def _on_side_toggled(self, shown: bool) -> None:
         self.side_panel.setVisible(shown)
+        if not shown:
+            self._open_cmd = None
+        self._sync_toggles()
         if shown and not self.side_title.text():
             self.side_title.setText(getattr(self.tabs.currentWidget(), "title", ""))
         self.act_side.setText("パネルを隠す ▶" if shown else "◀ パネルを表示")

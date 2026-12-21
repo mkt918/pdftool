@@ -83,6 +83,8 @@ def test_panel_halve_all(win, tmp_path: Path):
     win.open_files([src])
     assert wait_until(lambda: win.page_list is not None and len(win.page_list) == 2)
     panel = win.panels[2]
+    assert not panel.halve_all_btn.isEnabled()                # 既定は「なし」。方向を選ぶまで分けない
+    panel.halve_mode.setCurrentIndex(1)
     panel.halve_all_btn.click()
     assert len(win.page_list) == 4
     assert win.model.rowCount() == 4
@@ -203,6 +205,8 @@ def test_thumbnail_overlays_follow_settings_and_tab(win, tmp_path: Path):
     assert wait_until(lambda: win.page_list is not None and len(win.page_list) == 3)
     pageops, finish = win.panels[2], win.panels[3]
     win.show_panel(pageops)
+    assert not win.model.has_decorator("halve")               # 「なし」の間は分割線を出さない
+    pageops.halve_mode.setCurrentIndex(1)
     assert win.model.has_decorator("halve") and not win.model.has_decorator("finish")
     pageops.halve_preview_check.setChecked(False)
     assert not win.model.has_decorator("halve")
@@ -233,3 +237,38 @@ def test_overlay_painters_return_same_size(tmp_path: Path):
                 overlay.paint_split_lines(pm, "tb"), overlay.paint_sheet_badge(pm, 1, 2, 4)):
         assert out.size() == pm.size() and out.toImage() != pm.toImage()
     assert overlay.paint_stamps(pm, st, 0, 3, 0.0) is pm      # ページ幅が分からなければ何も描かない
+
+
+# ---------------------------------------------------------------------------
+# 「なし」を既定にした方向選択と、リボンのトグルボタン
+# ---------------------------------------------------------------------------
+def test_halve_mode_defaults_to_none(win, tmp_path: Path):
+    src = make_blank_pdf(tmp_path / "a.pdf", pages=2, width=1190.55, height=841.89)
+    win.open_files([src])
+    assert wait_until(lambda: win.page_list is not None and len(win.page_list) == 2)
+    panel = win.panels[2]
+    assert panel.halve_mode.itemData(0) == "none" and panel.halve_mode.currentData() == "none"
+    assert panel.halve_mode.itemText(0) == "なし"
+    assert not panel.halve_all_btn.isEnabled() and not panel.halve_selected_btn.isEnabled()
+    panel.halve_mode.setCurrentIndex(1)
+    assert panel.halve_mode.currentData() == "lr"
+    assert panel.halve_all_btn.isEnabled()
+
+
+def test_ribbon_panel_buttons_toggle(win, tmp_path: Path):
+    src = make_blank_pdf(tmp_path / "a.pdf", pages=2)
+    win.open_files([src])
+    assert wait_until(lambda: win.page_list is not None and len(win.page_list) == 2)
+    a = win._toggle_cmds["halve"]
+    b = win._toggle_cmds["trim"]
+    assert a.isCheckable() and not a.isChecked()
+    a.trigger()
+    assert a.isChecked() and win.act_side.isChecked() and not b.isChecked()
+    b.trigger()                                  # 別の項目を開くと、前のボタンは OFF
+    assert b.isChecked() and not a.isChecked()
+    b.trigger()                                  # もう一度押すと閉じる
+    assert not b.isChecked() and not win.act_side.isChecked()
+    a.trigger()
+    win.act_side.setChecked(False)               # パネルを他の方法で隠しても OFF に戻る
+    assert not a.isChecked()
+    assert not win.commands.get("save").action.isCheckable()   # 即実行の命令はトグルにしない
