@@ -41,8 +41,7 @@ DEFAULT_LAYOUT: dict = {
             {"title": "ページ", "items": ["rot_l", "rot_r", "delete", "to_head", "to_tail"]},
         ]},
         {"title": "ページ編集", "groups": [
-            {"title": "整える", "items": ["panel_pageedit", "insert_pdf", "halve_selected", "halve_all"]},
-            {"title": "分割", "items": ["split_selected", "split_all"]},
+            {"title": "整える", "items": ["panel_pageedit", "insert_pdf", "halve", "split", "blank", "trim"]},
         ]},
         {"title": "書き足し", "groups": [
             {"title": "追加する", "items": ["stamp_number", "stamp_watermark", "stamp_label", "impose"]},

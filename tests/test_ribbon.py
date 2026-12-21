@@ -142,7 +142,7 @@ def test_side_panel_is_hidden_until_a_ribbon_item_opens_it(win: MainWindow, tmp_
     from pdftool.ui.main_window import MainWindow as MW
 
     fresh = MW()                                              # 本番どおりの起動直後
-    assert not fresh.act_side.isChecked() and fresh.tabs.isHidden()
+    assert not fresh.act_side.isChecked() and fresh.side_panel.isHidden()
     fresh.thumb_worker.stop()
     win.act_side.setChecked(False)
     assert not win.tabs.isVisible()
@@ -152,3 +152,28 @@ def test_side_panel_is_hidden_until_a_ribbon_item_opens_it(win: MainWindow, tmp_
     assert win.tabs.isVisible() and win.tabs.currentWidget() is win.tabs.widget(0)
     win.commands.get("stamp_number").action.trigger()
     assert win.tabs.isVisible() and win.tabs.currentWidget() is win.page_edit
+
+
+def test_right_panel_has_no_tab_headings_and_shows_only_the_chosen_item(win: MainWindow, tmp_path: Path):
+    from PySide6.QtWidgets import QToolButton
+
+    win.open_pdf(make_blank_pdf(tmp_path / "s.pdf", pages=3))
+    win.show()
+    assert win.tabs.tabBar().isHidden()
+    win.commands.get("stamp_watermark").action.trigger()
+    pe, fi = win.page_edit, win.finish_panel
+    assert win.side_title.text() == "透かし" and fi.wm_box.isChecked()
+    assert fi.wm_box.isVisible() and not fi.num_box.isVisible() and not fi.rd_box.isVisible()
+    assert not win.pageops_panel.insert_box.isVisible()            # ページ編集の項目は出ない
+    assert pe.save_bar.isVisible()                                 # 書き足し系は保存のボタンが要る
+    win.commands.get("trim").action.trigger()
+    assert win.side_title.text() == "余白のトリミング"
+    assert win.pageops_panel.trim_group.isVisible() and not win.pageops_panel.blank_group.isVisible()
+    assert not fi.wm_box.isVisible() and not pe.save_bar.isVisible()
+    win.commands.get("panel_pageedit").action.trigger()
+    assert win.pageops_panel.insert_box.isVisible() and win.pageops_panel.trim_group.isVisible()
+    win.commands.get("panel_batch").action.trigger()
+    assert win.tabs.currentWidget() is win.tabs.widget(3) and win.side_title.text() == "バッチ処理"
+    win.side_close_btn.click()
+    assert not win.side_panel.isVisible() and not win.act_side.isChecked()
+    assert isinstance(win.side_close_btn, QToolButton)

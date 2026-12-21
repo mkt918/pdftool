@@ -132,6 +132,7 @@ class PageOpsPanel(PanelBase):
         self.select_btn = QPushButton("選択")
         self.select_btn.clicked.connect(self._select_by_spec)
         select_lay.addWidget(self.select_btn)
+        self.select_box = select_box
         lay.addWidget(select_box)
         # 「対象ページ」欄（ページ編集タブの上部）が同じ範囲指定を持つので、重ねて出さない（部品は残す）
         select_box.setVisible(False)
@@ -142,6 +143,7 @@ class PageOpsPanel(PanelBase):
         self.insert_btn.setToolTip("末尾に結合するだけならリボンの「結合…」で十分です")
         self.insert_btn.clicked.connect(self._insert_pdf)
         insert_lay.addWidget(self.insert_btn)
+        self.insert_box = insert_box
         lay.addWidget(insert_box)
 
         split_box = QGroupBox("分割")
@@ -152,6 +154,7 @@ class PageOpsPanel(PanelBase):
         self.split_all_btn = QPushButton("全ページを1ページずつに分割")
         self.split_all_btn.clicked.connect(self._split_all)
         split_lay.addWidget(self.split_all_btn)
+        self.split_box = split_box
         lay.addWidget(split_box)
 
         halve_box = QGroupBox("ページを半分に分ける（見開き→2ページ）")
@@ -183,6 +186,7 @@ class PageOpsPanel(PanelBase):
         self.halve_all_btn = QPushButton("全ページを分ける")
         self.halve_all_btn.clicked.connect(lambda: self._halve(selected=False))
         halve_lay.addWidget(self.halve_all_btn)
+        self.halve_box = halve_box
         lay.addWidget(halve_box)
 
         self.status_label = QLabel()

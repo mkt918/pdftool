@@ -888,3 +888,8 @@ describe_position(at, page_count) -> str
   アイコンは QAction に付ける（ボタンに付けると、有効・無効が変わるたびに消える）。
 - 右の機能パネルは起動時は隠し、リボンの該当の項目（画像書き出し・ページ番号・墨消しなど）を押したときに開く（`MainWindow._open_panel`）。
   上の行の「パネルを表示／隠す」でも出し入れできる（Ctrl+B）。
+- 右パネルはタブの見出しを出さず、上に項目名と閉じるボタン（`MainWindow.side_panel` / `side_title`）。リボンで押した項目の設定だけを見せる:
+  `_open_panel(panel, title)`（画像書き出し・圧縮・バッチ）、`_open_section(key, title)`（ページ編集パネルの中の 1 項目）。
+  `PageEditPanel.show_section(key)` の key は insert / split / halve / blank / trim / number / watermark / label / redact / ink / impose
+  と、まとめて出す ops_all / finish_all。保存のボタン（プレビュー・新しい PDF として保存・キャンセル）は書き足し系の項目のときだけ出る。
+- リボンの命令: 分割まわりは `halve`（ページを分ける）・`split`（分割）に統合し、`blank`（白紙を探す）・`trim`（トリミング）を追加した。

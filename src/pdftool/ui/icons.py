@@ -52,13 +52,11 @@ ICONS: dict[str, str] = {
     "to_tail": f'<path d="M6 27h20" stroke="{INK}"/><path d="M16 5v16M9 15l7 7 7-7" stroke="{BLUE}"/>',
     "panel_pageedit": (_doc() + f'<path d="M14 24l9-9 3 3-9 9h-3z" stroke="{AMBER}" fill="{AMBER}" fill-opacity=".3"/>'),
     "insert_pdf": _doc() + f'<path d="M16 12v10M12 18l4 4 4-4" stroke="{GREEN}"/>',
-    "halve_selected": (_doc() + f'<path d="M16.5 3v26" stroke="{AMBER}" stroke-dasharray="3 2"/>'
+    "halve": (_doc() + f'<path d="M16.5 3v26" stroke="{AMBER}" stroke-dasharray="3 2"/>'
                        f'<path d="M12 18l-3 3 3 3M21 18l3 3-3 3" stroke="{AMBER}"/>'),
-    "halve_all": (f'<path d="M4 6h10v20H4zM18 6h10v20H18z" stroke="{INK}"/>'
-                  f'<path d="M9 12v8M23 12v8" stroke="{AMBER}" stroke-dasharray="2 2"/>'),
-    "split_selected": _doc() + f'<path d="M15 21h12M23 16l5 5-5 5" stroke="{GREEN}"/>',
-    "split_all": (f'<rect x="8" y="3" width="16" height="7" rx="1" stroke="{INK}"/><rect x="8" y="12.5" width="16" height="7" rx="1" stroke="{INK}"/>'
-                  f'<rect x="8" y="22" width="16" height="7" rx="1" stroke="{INK}"/><path d="M4 11.2h24M4 20.7h24" stroke="{GREEN}" stroke-dasharray="3 2"/>'),
+    "split": _doc() + f'<path d="M15 21h12M23 16l5 5-5 5" stroke="{GREEN}"/>',
+    "blank": f'<path d="M8 3h11l6 6v20H8z" stroke="{INK}" stroke-dasharray="3 3"/><path d="M19 3v6h6" stroke="{INK}"/><circle cx="21" cy="22" r="5" stroke="{CYAN}"/><path d="M25 26l3 3" stroke="{CYAN}"/>',
+    "trim": f'<path d="M9 3v20h20M3 9h20v20" stroke="{AMBER}"/>',
     "stamp_number": _doc() + f'<path d="M13 19l3-3v9" stroke="{BLUE}"/>',
     "stamp_watermark": _doc() + f'<path d="M12 25l8-9" stroke="{PINK}"/><path d="M13 16h6l-3 9" stroke="{PINK}" opacity=".0"/><text x="9.5" y="22" font-size="9" fill="{PINK}" stroke="none" transform="rotate(-30 16 20)">ABC</text>',
     "stamp_label": f'<path d="M4 6h13l11 11-10 10L4 16z" stroke="{AMBER}" fill="{AMBER}" fill-opacity=".25"/><circle cx="10" cy="12" r="2" stroke="{AMBER}"/>',
