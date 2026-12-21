@@ -44,6 +44,9 @@ if TYPE_CHECKING:
     from pdftool.ui.main_window import MainWindow
 
 
+HALVE_NONE = "none"      # 「半分に分ける」の方向を選んでいない状態（既定。この間は線も出さず、分けない）
+
+
 def split_mode_pixmap(mode: str, width: int = 120) -> QPixmap:
     """「半分に分ける」の分け方を図にする。見開きを点線で 2 つに割り、読む順の番号と矢印を描く。"""
     tb = mode == "tb"
@@ -69,6 +72,9 @@ def split_mode_pixmap(mode: str, width: int = 120) -> QPixmap:
     p.setPen(QPen(QColor("#6b7280"), max(1.0, width / 60)))
     p.setBrush(QColor("#ffffff"))
     p.drawRect(page)
+    if mode == HALVE_NONE:       # 分けない: 用紙だけ描く
+        p.end()
+        return pm
     dash = QPen(QColor("#9ca3af"), max(1.0, width / 80), Qt.PenStyle.DashLine)
     p.setPen(dash)
     if tb:
@@ -167,11 +173,13 @@ class PageOpsPanel(PanelBase):
         mode_row.addWidget(self.halve_picture)
         self.halve_mode = QComboBox()
         self.halve_mode.setIconSize(QSize(42, 30))
+        self.halve_mode.addItem(QIcon(split_mode_pixmap(HALVE_NONE, 42)), "なし", HALVE_NONE)    # 既定
         for key, label in SPLIT_MODES.items():
             self.halve_mode.addItem(QIcon(split_mode_pixmap(key, 42)), label, key)
-        self.halve_mode.setToolTip("縦書き・右開きの見開きは「右→左」にすると読む順に並びます")
+        self.halve_mode.setToolTip("分け方を選ぶと分割線が出ます。縦書き・右開きの見開きは「右→左」にすると読む順に並びます")
         self.halve_mode.currentIndexChanged.connect(self._update_halve_picture)
         self.halve_mode.currentIndexChanged.connect(self._refresh_overlay)
+        self.halve_mode.currentIndexChanged.connect(lambda *_: self._update_enabled())
         mode_row.addWidget(self.halve_mode, 1)
         halve_lay.addLayout(mode_row)
         self._update_halve_picture()
@@ -227,6 +235,9 @@ class PageOpsPanel(PanelBase):
             return
         rows = set(self.window_.view.selected_rows()) or set(range(len(pl)))
         mode = self.halve_mode.currentData()
+        if mode == HALVE_NONE:
+            model.set_decorator("halve", None)
+            return
         model.set_decorator("halve", lambda row, ref, pm, _w: overlay.paint_split_lines(pm, mode) if row in rows else pm)
 
     def _update_enabled(self) -> None:
@@ -238,8 +249,9 @@ class PageOpsPanel(PanelBase):
         self.split_all_btn.setEnabled(has_doc and not running)
         has_sel = bool(self.window_.view.selected_rows())
         self.split_selected_btn.setEnabled(has_doc and not running and has_sel)
-        self.halve_all_btn.setEnabled(has_doc)
-        self.halve_selected_btn.setEnabled(has_doc and has_sel)
+        halve_on = self.halve_mode.currentData() != HALVE_NONE      # 「なし」の間は分けられない
+        self.halve_all_btn.setEnabled(has_doc and halve_on)
+        self.halve_selected_btn.setEnabled(has_doc and has_sel and halve_on)
 
     # -- 選択 -------------------------------------------------------------
     def _select_by_spec(self) -> None:
@@ -292,7 +304,7 @@ class PageOpsPanel(PanelBase):
 
     def _halve(self, selected: bool) -> None:
         pl = self.window_.page_list
-        if pl is None or len(pl) == 0:
+        if pl is None or len(pl) == 0 or self.halve_mode.currentData() == HALVE_NONE:
             return
         rows = self.window_.view.selected_rows() if selected else list(range(len(pl)))
         if not rows:
