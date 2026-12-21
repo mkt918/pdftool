@@ -33,6 +33,12 @@ RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
 TIMEOUT = 10
 
 
+# 非表示のコンソールを持たせて起動する。DETACHED_PROCESS を併用すると、バッチが呼ぶ ping / move のたびに
+# 黒い窓が開閉してしまう（子プロセスがコンソールを新規に作るため）。
+_BAT_FLAGS = (getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+              | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200))
+
+
 class UpdateCancelled(Exception):
     """ダウンロード中にユーザーが中止した（Worker が「中断」として扱う名前）。"""
 
@@ -152,7 +158,8 @@ def apply_onefile_and_restart(new_exe: Path, current_exe: Path | None = None) ->
     """落とした exe で現在の exe を置き換えて起動し直す（呼び出し後、アプリは終了すること）。
 
     終了後に走るバッチが、exe のロックが外れるまで上書きを繰り返し、成功したら起動する。
-    30 秒たっても入れ替えられなければ、新しい exe を消して古い版を起動する。
+    30 秒たっても入れ替えられなければ、新しい exe を消して何も起動しない（アプリがまだ動いている可能性があり、
+    起動すると二重になるため）。
     """
     cur = Path(current_exe or sys.executable)
     bat = cur.parent / "_pdftool_update.bat"
@@ -168,13 +175,14 @@ def apply_onefile_and_restart(new_exe: Path, current_exe: Path | None = None) ->
         "  set /a n+=1",
         "  if %n% lss 30 goto retry",
         f'  del "{new_exe}" >nul 2>nul',
+        "  exit /b 1",
         ")",
         f'start "" "{cur}"',
         '(goto) 2>nul & del "%~f0"',
     ]
     bat.write_text("\r\n".join(lines) + "\r\n", encoding="mbcs")
     env = {k: v for k, v in os.environ.items() if not (k.startswith("_PYI") or k == "_MEIPASS2")}
-    flags = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    flags = _BAT_FLAGS
     subprocess.Popen(["cmd", "/c", str(bat)], env=env, creationflags=flags, close_fds=True)
 
 
@@ -231,5 +239,5 @@ def apply_and_restart(staged: Path, current_exe: Path | None = None) -> None:
     # cmd は OEM コードページで読む（日本語パス対策。日本語 Windows では cp932 同士）
     bat.write_text("\r\n".join(lines) + "\r\n", encoding="mbcs")
     env = {k: v for k, v in os.environ.items() if not (k.startswith("_PYI") or k == "_MEIPASS2")}
-    flags = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    flags = _BAT_FLAGS
     subprocess.Popen(["cmd", "/c", str(bat)], env=env, creationflags=flags, close_fds=True)

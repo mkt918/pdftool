@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from typing import Callable
@@ -494,8 +495,10 @@ class MainWindow(QMainWindow):
         def finished(path) -> None:
             (updater.apply_onefile_and_restart if onefile else updater.apply_and_restart)(Path(path), exe)
             dlg.show_restarting()                    # 差し替えの段階を見せてから終了する
+            dlg.allow_close()                        # 閉じられないダイアログが残ると quit() が取り消される
             self._force_quit = True
             QTimer.singleShot(1500, QApplication.quit)
+            QTimer.singleShot(6000, lambda: os._exit(0))   # それでも終わらないとき、差し替えバッチが待ち続けないように
 
         def failed(msg: str, _e) -> None:
             restore_button()

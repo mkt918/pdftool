@@ -41,10 +41,12 @@ class UpdateDialog(QDialog):
         self.setMinimumWidth(460)
         self.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
         self._t0 = time.monotonic()
+        self._may_close = False
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
         self.lbl_stage = QLabel()
         self.lbl_stage.setTextFormat(Qt.TextFormat.PlainText)
+        self.lbl_stage.setMinimumHeight(self.fontMetrics().lineSpacing() * 3 + 6)   # 3 行目が切れないように
         lay.addWidget(self.lbl_stage)
         self.bar = QProgressBar()
         self.bar.setRange(0, 100)
@@ -54,6 +56,8 @@ class UpdateDialog(QDialog):
         self.lbl_tip = QLabel(NOW_CONNECT)
         self.lbl_tip.setWordWrap(True)
         self.lbl_tip.setStyleSheet("color: #555;")
+        self.lbl_tip.setMinimumHeight(self.fontMetrics().lineSpacing() * 4 + 6)     # 説明文は最大 4 行
+        self.lbl_tip.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         lay.addWidget(self.lbl_tip)
         row = QHBoxLayout()
         row.addStretch(1)
@@ -105,5 +109,10 @@ class UpdateDialog(QDialog):
         self.lbl_detail.setText("中止しています…")
         self.cancel_requested.emit()
 
+    def allow_close(self) -> None:
+        """アプリの終了（QApplication.quit）を妨げないようにする。閉じられないダイアログが残ると終了が取り消される。"""
+        self._may_close = True
+
     def reject(self) -> None:                       # Esc で勝手に閉じない（中止は「中止」ボタンで）
-        pass
+        if self._may_close:
+            super().reject()
