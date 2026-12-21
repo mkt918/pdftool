@@ -71,6 +71,7 @@ class ThumbnailModel(QAbstractListModel):
     """PageList をリストモデルとして公開する。"""
 
     page_list_changed = Signal()   # 変更操作・Undo/Redo・差し替えのたびに emit
+    page_edited = Signal()         # 利用者の変更操作のときだけ emit（Undo/Redo・差し替えでは出ない。履歴に積む合図）
 
     def __init__(self, worker: ThumbnailWorker, parent=None):
         super().__init__(parent)
@@ -304,7 +305,11 @@ class ThumbnailModel(QAbstractListModel):
             self.dataChanged.emit(idx, idx)
 
     # -- 変更操作（PageList を触るのはここだけ） ----------------------------
+    _in_history = False
+
     def _after_change(self) -> None:
+        if not self._in_history:
+            self.page_edited.emit()
         self.page_list_changed.emit()
 
     def _reset(self) -> None:
@@ -374,13 +379,21 @@ class ThumbnailModel(QAbstractListModel):
     def undo(self) -> bool:
         if self._page_list is None or not self._page_list.undo():
             return False
-        self._reset()
+        self._in_history = True
+        try:
+            self._reset()
+        finally:
+            self._in_history = False
         return True
 
     def redo(self) -> bool:
         if self._page_list is None or not self._page_list.redo():
             return False
-        self._reset()
+        self._in_history = True
+        try:
+            self._reset()
+        finally:
+            self._in_history = False
         return True
 
 
@@ -431,7 +444,7 @@ class ThumbnailView(QListView):
 
     page_activated = Signal(int)       # ダブルクリックされた行
     selection_changed = Signal(list)   # 選択行（昇順）
-    files_dropped = Signal(list, int, bool)   # (PDF パスのリスト, 挿入位置, Shift押下=開き直し)
+    files_dropped = Signal(list, int, bool)   # (PDF パスのリスト, 挿入位置, Shift 押下。Shift は今は使わない)
     context_requested = Signal(QPoint)        # 右クリック（グローバル座標）。右クリック先は選択済みにしてから emit
 
     def contextMenuEvent(self, e) -> None:

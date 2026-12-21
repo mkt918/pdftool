@@ -330,16 +330,8 @@ def test_dropping_pdf_without_document_opens_it(win: MainWindow, tmp_path: Path)
     from PySide6.QtCore import QPoint
 
     _url_drop(win.view, [a, b], QPoint(10, 10))
-    assert [r.source_path.name for r in win.page_list.pages] == ["a.pdf", "a.pdf", "b.pdf"]
-
-
-def test_shift_drop_replaces_document(win: MainWindow, tmp_path: Path):
-    a = make_image_pdf(tmp_path / "a.pdf", pages=2)
-    b = make_image_pdf(tmp_path / "b.pdf", pages=1)
-    win.open_pdf(a)
-    win.show()
-    QApplication.processEvents()
-    _url_drop(win.view, [b], _center(win.view, 0), Qt.KeyboardModifier.ShiftModifier)
+    # 勝手に 1 つへ結合せず、1 ファイル 1 タブで開く（最後に開いたタブが表示される）
+    assert [s.display_name() for s in win.sessions] == ["a.pdf", "b.pdf"]
     assert [r.source_path.name for r in win.page_list.pages] == ["b.pdf"]
 
 
@@ -405,8 +397,8 @@ def test_dropping_only_images_without_document_opens_them(win: MainWindow, tmp_p
         Image.new("RGB", (400, 600), c).save(p)
         imgs.append(p)
     _url_drop(win.view, imgs, QPoint(10, 10))
-    assert wait_until(lambda: win.page_list is not None and len(win.page_list) == 2)
-    assert [r.source_path.name for r in win.page_list.pages] == ["p0.pdf", "p1.pdf"]
+    assert wait_until(lambda: len(win.sessions) == 2)
+    assert [s.display_name() for s in win.sessions] == ["p0.pdf", "p1.pdf"]
 
 
 # ---------------------------------------------------------------------------

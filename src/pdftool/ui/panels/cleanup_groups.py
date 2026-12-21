@@ -173,7 +173,7 @@ class BlankPageGroup(_ScanGroup):
         pages = "、".join(str(r + 1) for r in rows[:12]) + ("…" if len(rows) > 12 else "")
         self.status_label.setText(
             f"{len(rows)} ページが白紙の可能性があります（{pages}）。選択しました。"
-            "サムネイルで確認して、よければツールバーの「削除」（Delete キー）で消せます。"
+            "サムネイルで確認して、よければリボンの「削除」（Delete キー）で消せます。"
             "間違えたら Ctrl+Z で戻せます。"
         )
 

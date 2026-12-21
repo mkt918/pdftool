@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Sequence
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -125,6 +125,7 @@ def render_preview(
 
 class FinishPanel(PanelBase):
     title = "仕上げ"
+    marks_edited = Signal()     # 墨消しの範囲指定を利用者が直した（元に戻す履歴に積む合図）
 
     def __init__(self, window: "MainWindow", parent: QWidget | None = None, *, scroll: bool = True):
         super().__init__(window, parent)
@@ -136,6 +137,8 @@ class FinishPanel(PanelBase):
         self._marks: dict[PageRef, tuple[Rect, ...]] = {}
         self._saving_marks: dict = {}          # いま保存している墨消しの指定
         self._saved_marks: dict = {}           # 保存し終えた墨消しの指定（閉じるときの確認に使う）
+        self._marks_undo: list[dict] = []      # 墨消しの指定を直す前の状態（元に戻す用）
+        self._marks_redo: list[dict] = []
 
         lay = self._body_layout(scroll)
 
@@ -426,13 +429,31 @@ class FinishPanel(PanelBase):
 
     def has_unsaved_marks(self) -> bool:
         """今の文書にあるページの墨消しで、まだ保存していない指定がある。"""
-        pl = self.window_.page_list
+        return self.unsaved_marks_in(self.window_.page_list, self._marks, self._saved_marks)
+
+    @staticmethod
+    def unsaved_marks_in(pl, marks: dict, saved: dict) -> bool:
+        """pl のページにある墨消しの指定で、saved と違う（未保存の）ものがあるか。別タブの文書の確認にも使う。"""
         here = {_page_of(r) for r in pl.pages} if pl else set()
-        return any(v and _page_of(r) in here and self._saved_marks.get(r) != v for r, v in self._marks.items())
+        return any(v and _page_of(r) in here and saved.get(r) != v for r, v in marks.items())
+
+    def export_marks_state(self) -> tuple:
+        """墨消しの指定の状態。文書タブを切り替えるときに退避する。"""
+        return (dict(self._marks), dict(self._saved_marks), dict(self._saving_marks),
+                list(self._marks_undo), list(self._marks_redo))
+
+    def import_marks_state(self, state: tuple | None) -> None:
+        """export_marks_state の内容に差し替える。None なら空にする。"""
+        marks, saved, saving, undo, redo = state if state else ({}, {}, {}, [], [])
+        self._marks, self._saved_marks, self._saving_marks = dict(marks), dict(saved), dict(saving)
+        self._marks_undo, self._marks_redo = list(undo), list(redo)
+        self.rd_box.setChecked(bool(self._marks))
+        self._update_state()
 
     def clear_marks(self) -> None:
         """別の文書を開いたら、前の文書の指定は持ち越さない。"""
         self._marks, self._saved_marks, self._saving_marks = {}, {}, {}
+        self._marks_undo, self._marks_redo = [], []
         self.rd_box.setChecked(False)
         self._update_state()
 
@@ -479,10 +500,32 @@ class FinishPanel(PanelBase):
         dlg = RedactDialog(list(pl.pages), self._current_marks(), self.window_.passwords_dict(),
                            row=rows[0] if rows else 0, parent=self.window_)
         if dlg.exec() == RedactDialog.DialogCode.Accepted:
-            self._marks = dlg.marks()
+            new = dlg.marks()
+            if new != self._marks:
+                self._marks_undo.append(dict(self._marks))
+                self._marks_redo.clear()
+                self._marks = new
+                self.marks_edited.emit()
             if self._marks:
                 self.rd_box.setChecked(True)
         self._update_state()
+
+    def undo_marks(self) -> bool:
+        """墨消しの範囲指定を、直前の状態へ戻す。"""
+        if not self._marks_undo:
+            return False
+        self._marks_redo.append(self._marks)
+        self._marks = self._marks_undo.pop()
+        self._update_state()
+        return True
+
+    def redo_marks(self) -> bool:
+        if not self._marks_redo:
+            return False
+        self._marks_undo.append(self._marks)
+        self._marks = self._marks_redo.pop()
+        self._update_state()
+        return True
 
     # -- 状態 ---------------------------------------------------------------
     def on_document_changed(self) -> None:
@@ -492,11 +535,30 @@ class FinishPanel(PanelBase):
     def on_ink_changed(self) -> None:
         self._update_state()
 
+    def on_target_changed(self) -> None:
+        self._update_state()
+
+    def target_refs(self) -> list[PageRef]:
+        """新しい PDF にするページ: サムネイルで選んだページ。未選択なら全ページ。
+
+        ビューアで見ている間は選択が「見ているページ」になるだけなので、全ページを対象にする。
+        """
+        pl = self.window_.page_list
+        if not pl:
+            return []
+        w = self.window_
+        in_viewer = w.left_stack.currentWidget() is w.viewer
+        rows = [] if in_viewer else w.view.selected_rows()
+        return [pl[r] for r in rows] if rows else list(pl.pages)
+
     def _update_state(self) -> None:
         pl = self.window_.page_list
         has = bool(pl) and len(pl) > 0
         running = self._worker is not None
-        self.target_label.setText(f"対象: 全 {len(pl)} ページ" if has else "PDF を開くと使えます")
+        n_target = len(self.target_refs()) if has else 0
+        self.target_label.setText(
+            ("対象: 全 %d ページ" % len(pl) if n_target == len(pl) else f"対象: 選んだ {n_target} ページ（全 {len(pl)} ページ中）")
+            if has else "PDF を開くと使えます")
         self.run_btn.setEnabled(has and not running)
         self.preview_btn.setEnabled(has and not running)
         self.rd_edit_btn.setEnabled(has and not running)
@@ -531,7 +593,7 @@ class FinishPanel(PanelBase):
         except ValueError as e:
             self.window_.show_error(str(e))
             return
-        refs = list(pl.pages)
+        refs = self.target_refs()
         # 墨消しを指定したのに今回の出力に入らないページ（チェックを外した・回転で外れた）があれば確かめる
         if not self.window_.confirm_without_redactions(refs, "保存", applied=marks):
             return
@@ -567,7 +629,7 @@ class FinishPanel(PanelBase):
         except ValueError as e:
             self.window_.show_error(str(e))
             return
-        refs = list(pl.pages)
+        refs = self.target_refs()
         self.status_label.setText("プレビューを作っています…")
         self.window_.run_worker(
             render_preview, refs, stamps, impose, self.window_.passwords_dict(), marks, inks,
