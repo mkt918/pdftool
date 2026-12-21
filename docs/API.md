@@ -877,3 +877,19 @@ describe_position(at, page_count) -> str
 - `RibbonEditorDialog`: 命令の追加・削除・並べ替え・名前の変更・タブ／グループの追加・初期状態に戻す。
   `MainWindow.customize_ribbon()` / `apply_ribbon_layout(layout | None)`。
 - 旧ツールバーは廃止。サムネイルの大きさ・文書タブの位置のコンボボックスは「表示」タブの部品として並ぶ。
+
+
+### v0.6 の見た目の調整（リボン）
+
+- 「表示」タブは廃止。ビューア・パネルの出し入れ・サムネイルの大きさ・文書タブの位置・リボンの編集は、
+  上の 1 行（クイックアクセス）に常に出す。並びの区切りは `"|"`（`ribbon.SEPARATOR`）。設定キーは `ribbon_layout_v2`（旧 v1 は読まない）。
+- 既定のグループ名「マイグループ」は「お気に入り項目」。空のグループには追加のしかたの案内を出す。
+- 暗い配色の見た目。アイコンは `ui/icons.py` に SVG をコードで持ち（`ICONS[命令 id]`）、`icon_for(id)` が QIcon にする。
+  アイコンは QAction に付ける（ボタンに付けると、有効・無効が変わるたびに消える）。
+- 右の機能パネルは起動時は隠し、リボンの該当の項目（画像書き出し・ページ番号・墨消しなど）を押したときに開く（`MainWindow._open_panel`）。
+  上の行の「パネルを表示／隠す」でも出し入れできる（Ctrl+B）。
+- 右パネルはタブの見出しを出さず、上に項目名と閉じるボタン（`MainWindow.side_panel` / `side_title`）。リボンで押した項目の設定だけを見せる:
+  `_open_panel(panel, title)`（画像書き出し・圧縮・バッチ）、`_open_section(key, title)`（ページ編集パネルの中の 1 項目）。
+  `PageEditPanel.show_section(key)` の key は insert / split / halve / blank / trim / number / watermark / label / redact / ink / impose
+  と、まとめて出す ops_all / finish_all。保存のボタン（プレビュー・新しい PDF として保存・キャンセル）は書き足し系の項目のときだけ出る。
+- リボンの命令: 分割まわりは `halve`（ページを分ける）・`split`（分割）に統合し、`blank`（白紙を探す）・`trim`（トリミング）を追加した。

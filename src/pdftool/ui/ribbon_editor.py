@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from pdftool.ui.commands import CommandRegistry
-from pdftool.ui.ribbon import default_layout, sanitize_layout
+from pdftool.ui.ribbon import SEPARATOR, default_layout, sanitize_layout
 
 KIND_ROLE = Qt.ItemDataRole.UserRole          # "quick" / "tab" / "group" / "item"
 ID_ROLE = Qt.ItemDataRole.UserRole + 1        # item のときの命令 id
@@ -46,6 +46,9 @@ class RibbonEditorDialog(QDialog):
             it = QListWidgetItem(cmd.text)
             it.setData(ID_ROLE, cmd.id)
             self.command_list.addItem(it)
+        sep_item = QListWidgetItem("│ 区切り線（上の行で使う）")
+        sep_item.setData(ID_ROLE, SEPARATOR)
+        self.command_list.addItem(sep_item)
         left.addWidget(self.command_list, 1)
         body.addLayout(left, 1)
 
@@ -95,6 +98,8 @@ class RibbonEditorDialog(QDialog):
         return it
 
     def _item_node(self, cid: str) -> QTreeWidgetItem | None:
+        if cid == SEPARATOR:
+            return self._node("item", "│ 区切り線", cid)
         cmd = self.registry.get(cid)
         return self._node("item", cmd.text, cid) if cmd else None
 

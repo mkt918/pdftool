@@ -30,7 +30,10 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QHBoxLayout,
     QSizePolicy,
+    QToolButton,
+    QVBoxLayout,
     QBoxLayout,
     QSplitter,
     QStackedWidget,
@@ -164,7 +167,26 @@ class MainWindow(QMainWindow):
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(self.left_box)
-        splitter.addWidget(self.tabs)
+        # 右の機能パネル: タブの見出しは出さず、リボンで選んだ項目の設定だけを見せる（上に項目名と閉じるボタン）
+        self.tabs.tabBar().hide()
+        self.side_panel = QWidget()
+        side_lay = QVBoxLayout(self.side_panel)
+        side_lay.setContentsMargins(0, 0, 0, 0)
+        side_lay.setSpacing(2)
+        head = QHBoxLayout()
+        head.setContentsMargins(8, 4, 4, 0)
+        self.side_title = QLabel("")
+        self.side_title.setStyleSheet("font-size: 15px; font-weight: bold; color: #2563eb;")
+        head.addWidget(self.side_title, 1)
+        self.side_close_btn = QToolButton()
+        self.side_close_btn.setText("✕")
+        self.side_close_btn.setAutoRaise(True)
+        self.side_close_btn.setToolTip("このパネルを閉じる（Ctrl+B）")
+        self.side_close_btn.clicked.connect(lambda: self.act_side.setChecked(False))
+        head.addWidget(self.side_close_btn)
+        side_lay.addLayout(head)
+        side_lay.addWidget(self.tabs, 1)
+        splitter.addWidget(self.side_panel)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 1)
         # 起動時は「サムネイル大」が横に 3 ページ並ぶ幅（1 セル = 画像幅 + 24、余白・スクロールバー分を足す）
@@ -245,35 +267,41 @@ class MainWindow(QMainWindow):
 
         # ページ編集・仕上げ・書き出しへの入口（右のパネルを開いて、その項目へ）
         pageops, finish = self.pageops_panel, self.finish_panel
-        act("panel_pageedit", "ページ編集", lambda: self._open_panel(self.page_edit), None, "ページ編集のパネルを開く")
-        act("insert_pdf", "PDF を挿入…", lambda: (self._open_panel(self.page_edit), pageops._insert_pdf()), None,
-            "選択ページの前に PDF を挿入する", needs_doc=True)
-        act("halve_selected", "選択ページを分ける", lambda: pageops._halve(True), None,
-            "見開きなどを左右（上下）2 ページに分ける", needs_doc=True)
-        act("halve_all", "全ページを分ける", lambda: pageops._halve(False), None, None, needs_doc=True)
-        act("split_selected", "選択を別ファイルに", lambda: pageops._split_selected(), None,
-            "選択ページを別の PDF に書き出す", needs_doc=True)
-        act("split_all", "1ページずつに分割", lambda: pageops._split_all(), None, None, needs_doc=True)
-        act("stamp_number", "ページ番号", lambda: self._goto_finish_box(finish.num_box), None,
+        act("panel_pageedit", "ページ編集", lambda: self._open_section("ops_all", "ページ編集"), None,
+            "ページ編集の項目をすべて出す")
+        act("insert_pdf", "PDF を挿入…", lambda: (self._open_section("insert", "PDF を挿入"), pageops._insert_pdf()),
+            None, "選択ページの前に PDF を挿入する", needs_doc=True)
+        act("halve", "ページを分ける", lambda: self._open_section("halve", "ページを半分に分ける"), None,
+            "見開きなどを左右（上下）2 ページに分ける設定を開く", needs_doc=True)
+        act("split", "分割", lambda: self._open_section("split", "分割"), None,
+            "選んだページを別の PDF にする・1 ページずつに分ける", needs_doc=True)
+        act("blank", "白紙を探す", lambda: self._open_section("blank", "白紙ページの検出"), None,
+            "白紙のページを探して選ぶ", needs_doc=True)
+        act("trim", "トリミング", lambda: self._open_section("trim", "余白のトリミング"), None,
+            "ページの余白を切り取る", needs_doc=True)
+        act("stamp_number", "ページ番号", lambda: self._goto_finish_box("number", "ページ番号", finish.num_box), None,
             "ページ番号を入れる設定へ", needs_doc=True)
-        act("stamp_watermark", "透かし", lambda: self._goto_finish_box(finish.wm_box), None,
+        act("stamp_watermark", "透かし", lambda: self._goto_finish_box("watermark", "透かし", finish.wm_box), None,
             "透かし文字を入れる設定へ", needs_doc=True)
-        act("stamp_label", "ラベル", lambda: self._goto_finish_box(finish.lb_box), None,
+        act("stamp_label", "ラベル", lambda: self._goto_finish_box("label", "ラベル（スタンプ）", finish.lb_box), None,
             "ラベル（スタンプ）を入れる設定へ", needs_doc=True)
-        act("impose", "面付け", lambda: self._goto_finish_box(finish.im_box), None, "2in1・4in1 の設定へ", needs_doc=True)
-        act("redact", "墨消し…", lambda: (self._open_panel(self.page_edit), finish._edit_redactions()), None,
+        act("impose", "面付け", lambda: self._goto_finish_box("impose", "面付け", finish.im_box), None,
+            "2in1・4in1 の設定へ", needs_doc=True)
+        act("redact", "墨消し…", lambda: (self._open_section("redact", "墨消し"), finish._edit_redactions()), None,
             "黒塗りする範囲を指定する", needs_doc=True)
-        act("ink", "書き込み", lambda: self.act_viewer.setChecked(True), None,
+        act("ink", "書き込み", lambda: (self._open_section("ink", "書き込み"), self.act_viewer.setChecked(True)), None,
             "ビューアでペン・蛍光ペンを使う", needs_doc=True)
-        act("finish_preview", "プレビュー", lambda: finish._preview(), None, "仕上がりを確認する（ファイルは作りません）",
-            needs_doc=True)
-        act("finish_save", "新しい PDF として保存", lambda: finish._run(), None,
+        act("finish_preview", "プレビュー", lambda: (self._open_section("finish_all", "書き足して保存"), finish._preview()),
+            None, "仕上がりを確認する（ファイルは作りません）", needs_doc=True)
+        act("finish_save", "新しい PDF として保存",
+            lambda: (self._open_section("finish_all", "書き足して保存"), finish._run()), None,
             "ページ番号・墨消しなどを反映して新しい PDF にする", needs_doc=True)
         act("finish_cancel", "仕上げをキャンセル", lambda: finish._cancel(), None, None)
-        act("panel_export", "画像書き出し", lambda: self._open_panel(self.tabs.widget(0)), None,
+        act("panel_export", "画像書き出し", lambda: self._open_panel(self.tabs.widget(0), "画像書き出し"), None,
             "ページを PNG・JPEG に書き出す")
-        act("panel_compress", "圧縮", lambda: self._open_panel(self.tabs.widget(1)), None, "PDF を軽くする")
-        act("panel_batch", "バッチ", lambda: self._open_panel(self.tabs.widget(3)), None, "フォルダ内の PDF をまとめて処理する")
+        act("panel_compress", "圧縮", lambda: self._open_panel(self.tabs.widget(1), "圧縮"), None, "PDF を軽くする")
+        act("panel_batch", "バッチ", lambda: self._open_panel(self.tabs.widget(3), "バッチ処理"), None,
+            "フォルダ内の PDF をまとめて処理する")
 
         self.act_viewer = QAction("ビューア", self)
         self.act_viewer.setCheckable(True)
@@ -284,7 +312,7 @@ class MainWindow(QMainWindow):
         # 右端のパネルの出し入れ。いま押すと何が起きるかを文字と矢印で示す
         self.act_side = QAction(self)
         self.act_side.setCheckable(True)
-        self.act_side.setChecked(True)
+        self.act_side.setChecked(False)           # 起動時は隠す。リボンで該当の項目を押したときに開く
         self.act_side.setShortcut(QKeySequence("Ctrl+B"))
         self.act_side.toggled.connect(self._on_side_toggled)
         self.commands.add_action("side", self.act_side, "パネルの表示")
@@ -310,7 +338,7 @@ class MainWindow(QMainWindow):
         self.commands.add_widget("tab_position", "文書タブの位置", self.tab_pos_combo)
         saved_pos = self.settings.value("doc_tab_position", "top")
         self.set_doc_tab_position(saved_pos if saved_pos in ("top", "left") else "top")
-        self._on_side_toggled(True)
+        self._on_side_toggled(False)
         for cmd in self.commands:                  # リボンから外した・折りたたんだときも、ショートカットは常に効く
             if cmd.action is not None:
                 self.addAction(cmd.action)
@@ -322,18 +350,23 @@ class MainWindow(QMainWindow):
         self.ribbon.collapsed_changed.connect(lambda on: self.settings.setValue(COLLAPSED_KEY, "true" if on else "false"))
         self.setMenuWidget(self.ribbon)
 
-    def _open_panel(self, panel: QWidget | None) -> None:
-        """右の機能パネルを出して、その panel のタブを開く。"""
+    def _open_panel(self, panel: QWidget | None, title: str = "") -> None:
+        """右の機能パネルを出して、その panel だけを見せる（タブの見出しは無い）。"""
         if panel is None:
             return
+        self.side_title.setText(title or getattr(panel, "title", ""))
         self.act_side.setChecked(True)
         self.show_panel(panel)
 
-    def _goto_finish_box(self, box) -> None:
-        """仕上げの設定項目（ページ番号など）をオンにして、そこまで画面を動かす。"""
-        self._open_panel(self.page_edit)
+    def _open_section(self, key: str, title: str) -> None:
+        """「ページ編集」パネルの中の、key の項目だけを出す（ops_all / finish_all は項目のまとまり）。"""
+        self.page_edit.show_section(key)
+        self._open_panel(self.page_edit, title)
+
+    def _goto_finish_box(self, key: str, title: str, box) -> None:
+        """仕上げの設定項目（ページ番号など）だけを出して、オンにする。"""
+        self._open_section(key, title)
         box.setChecked(True)
-        self.page_edit.reveal(box)
 
     def customize_ribbon(self) -> None:
         """リボンのユーザー設定画面を開く。OK でその場で組み直し、設定に保存する。"""
@@ -352,7 +385,9 @@ class MainWindow(QMainWindow):
         self.ribbon.set_layout(layout)
 
     def _on_side_toggled(self, shown: bool) -> None:
-        self.tabs.setVisible(shown)
+        self.side_panel.setVisible(shown)
+        if shown and not self.side_title.text():
+            self.side_title.setText(getattr(self.tabs.currentWidget(), "title", ""))
         self.act_side.setText("パネルを隠す ▶" if shown else "◀ パネルを表示")
         self.act_side.setStatusTip("右側の機能パネルを隠して、ページを広く表示します（Ctrl+B）" if shown
                                    else "右側の機能パネルを表示します（Ctrl+B）")
@@ -975,8 +1010,7 @@ class MainWindow(QMainWindow):
         panel = next((p for p in self.panels if isinstance(p, FinishPanel)), None)
         if panel is None:
             return
-        self.act_side.setChecked(True)
-        self.show_panel(panel)
+        self._open_section("ink", "書き込みを含める")
         panel.ink_box.setChecked(True)
 
     def _confirm(self, title: str, text: str, ok_label: str) -> bool:

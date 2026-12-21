@@ -86,7 +86,8 @@ class PageEditPanel(PanelBase):
         # 上部に固定する部分（スクロールしても隠れない）: 対象ページの選び方と、保存まわりのボタン
         self.target_box = TargetPagesBox(window)
         outer.addWidget(self.target_box)
-        outer.addWidget(self._build_save_bar(finish))
+        self.save_bar = self._build_save_bar(finish)
+        outer.addWidget(self.save_bar)
         area = self.scroll = QScrollArea()
         area.setWidgetResizable(True)
         area.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -94,13 +95,55 @@ class PageEditPanel(PanelBase):
         body = QWidget()
         area.setWidget(body)
         lay = QVBoxLayout(body)
-        lay.addWidget(_heading(
+        self.head1 = _heading(
             "① ページを整える",
-            "並べ替え・分割・トリミングなど。押すとすぐサムネイルに反映され、Ctrl+Z で元に戻せます。"))
+            "並べ替え・分割・トリミングなど。押すとすぐサムネイルに反映され、Ctrl+Z で元に戻せます。")
+        lay.addWidget(self.head1)
         lay.addWidget(pageops)
-        lay.addWidget(_heading(
+        self.head2 = _heading(
             "② 書き足して保存",
             "ページ番号・透かし・墨消し・面付けなど。設定を変えると、サムネイルに仕上がりが薄く表示されます。"
-            "「新しい PDF として保存」で書き込みます。"))
+            "「新しい PDF として保存」で書き込みます。")
+        lay.addWidget(self.head2)
         lay.addWidget(finish)
         lay.addStretch(1)
+
+        # リボンで選んだ項目だけを出すための、項目ごとの部品の一覧
+        po, fi = pageops, finish
+        self._ops_sections = {"insert": [po.insert_box], "split": [po.split_box], "halve": [po.halve_box],
+                              "blank": [po.blank_group], "trim": [po.trim_group]}
+        self._finish_sections = {"number": [fi.num_box], "watermark": [fi.wm_box], "label": [fi.lb_box],
+                                 "redact": [fi.rd_box], "ink": [fi.ink_box], "impose": [fi.im_box]}
+        self._ops_sections["ops_all"] = [w for k in ("insert", "split", "halve", "blank", "trim")
+                                         for w in self._ops_sections[k]]
+        self._finish_sections["finish_all"] = [w for k in ("number", "watermark", "label", "redact", "ink", "impose")
+                                               for w in self._finish_sections[k]]
+        self.section: str | None = None
+
+    def show_section(self, key: str | None) -> None:
+        """リボンで選んだ項目の設定だけを出す。None なら全部（見出し付き）。
+
+        ops_all / finish_all は、それぞれ「ページを整える」「書き足し」の項目をすべて出す。
+        保存のボタン（プレビュー・新しい PDF として保存・キャンセル）は、書き足し系のときだけ出す。
+        """
+        self.section = key
+        pageops, finish = self.pageops, self.finish
+        every_ops = [w for k, v in self._ops_sections.items() if k != "ops_all" for w in v]
+        every_fin = [w for k, v in self._finish_sections.items() if k != "finish_all" for w in v]
+        if key is None:
+            for w in every_ops + every_fin:
+                w.setVisible(True)
+            self.head1.setVisible(True)
+            self.head2.setVisible(True)
+            finish.intro.setVisible(True)
+            self.save_bar.setVisible(True)
+            return
+        chosen = set(self._ops_sections.get(key, []) + self._finish_sections.get(key, []))
+        for w in every_ops + every_fin:
+            w.setVisible(w in chosen)
+        is_finish = key in self._finish_sections
+        self.head1.setVisible(False)
+        self.head2.setVisible(False)
+        finish.intro.setVisible(False)
+        self.save_bar.setVisible(is_finish)
+        self.scroll.verticalScrollBar().setValue(0)

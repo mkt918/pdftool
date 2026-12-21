@@ -148,6 +148,7 @@ class FinishPanel(PanelBase):
         )
         intro.setWordWrap(True)
         intro.setStyleSheet("color: #666;")
+        self.intro = intro
         lay.addWidget(intro)
         self.target_label = QLabel()
         lay.addWidget(self.target_label)
