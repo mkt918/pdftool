@@ -436,13 +436,7 @@ class MainWindow(QMainWindow):
         if not updater.is_frozen():
             QMessageBox.information(self, "更新", "開発実行中は自動更新できません（exe 版で使えます）。")
             return
-        if updater.is_onefile():
-            QMessageBox.information(
-                self, "更新",
-                f"1 ファイル版は自動更新できません。\n次のページから v{info.version} の exe をダウンロードして入れ替えてください。\n\n"
-                f"{updater.RELEASES_URL}")
-            QDesktopServices.openUrl(QUrl(updater.RELEASES_URL))
-            return
+        onefile = updater.is_onefile()
         if self.has_unsaved() and not self._confirm_discard("更新する"):
             return
         if not self._confirm("更新", f"v{info.version} をダウンロードして、アプリを再起動します。", "更新して再起動"):
@@ -455,7 +449,7 @@ class MainWindow(QMainWindow):
             self.btn_update.setText(f"ダウンロード中… {done * 100 // total}%" if total else "ダウンロード中…")
 
         def finished(path) -> None:
-            updater.apply_and_restart(Path(path), exe)
+            (updater.apply_onefile_and_restart if onefile else updater.apply_and_restart)(Path(path), exe)
             self._force_quit = True
             QApplication.quit()
 
@@ -464,7 +458,7 @@ class MainWindow(QMainWindow):
             self.btn_update.setText(f"新しい版 v{info.version} に更新")
             self.show_error(f"更新に失敗しました。\n{msg}")
 
-        self.run_worker(updater.prepare_update, info, exe.parent,
+        self.run_worker(updater.prepare_onefile_update if onefile else updater.prepare_update, info, exe.parent,
                         on_finished=finished, on_error=failed, on_progress=progress)
 
     def _update_gs_label(self) -> None:

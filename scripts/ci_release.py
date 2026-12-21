@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from release import APP_DIR, ASSET, INIT, LEGACY_ASSET, ROOT, make_zip  # noqa: E402
-from pdftool.utils.updater import ASSET_NAME, LEGACY_ASSET_NAME, parse_version  # noqa: E402
+from pdftool.utils.updater import ASSET_NAME, LEGACY_ASSET_NAME, ONEFILE_ASSET_NAME, parse_version  # noqa: E402
 
 ONEFILE = "Relier-onefile.exe"     # pdftool_onefile.spec の出力名
 REPO_URL = "https://github.com/mkt918/pdftool"
@@ -51,6 +51,8 @@ def package() -> None:
         raise SystemExit(f"添付名 {ASSET}/{LEGACY_ASSET} が updater の {ASSET_NAME}/{LEGACY_ASSET_NAME} と一致しません")
     if not (APP_DIR / "_internal" / "gs" / "bin").is_dir():
         raise SystemExit("ビルド結果に Ghostscript が同梱されていません（_internal/gs/bin が無い）")
+    if ONEFILE != ONEFILE_ASSET_NAME:
+        raise SystemExit(f"1 ファイル版の名前 {ONEFILE} が updater の {ONEFILE_ASSET_NAME} と一致しません")
     asset = ROOT / "dist" / ASSET
     make_zip(APP_DIR, asset)
     legacy = ROOT / "dist" / LEGACY_ASSET
@@ -134,7 +136,7 @@ def notes(ver: str, src: Path, out: Path) -> None:
         "\n\n## ダウンロード\n"
         f"- {ASSET}（約{_mb(dist / ASSET)}MB・推奨）: 展開してフォルダ内の Relier.exe を起動。自動更新できます。\n"
         f"- {LEGACY_ASSET}: {ASSET} と同じ中身。v0.6.1 以前の自動更新用で、手でダウンロードする必要はありません。\n"
-        f"- {ONEFILE}（約{_mb(dist / ONEFILE)}MB）: 1ファイル版。そのまま起動できますが起動が遅め（数秒）で、自動更新はできません。\n"
+        f"- {ONEFILE}（約{_mb(dist / ONEFILE)}MB）: 1ファイル版。そのまま起動できますが起動が遅め（数秒）です。この名前（Relier-onefile.exe）の版からはこの版も自動更新できます。\n"
         "- 「Source code」はソースのみでアプリは入っていません。\n"
     )
     out.write_text(body, encoding="utf-8")

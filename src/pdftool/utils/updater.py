@@ -4,7 +4,8 @@ Qt に依存しない。UI からは run_worker() 経由で check_latest()/prepa
 差し替えは exe 版（PyInstaller）のときだけ。開発実行（python -m pdftool）では確認のみ。
 
 配布はフォルダ形式（Relier.exe + _internal/）を zip にしたもの。
-v0.3.3 以前の 1 ファイル版（PDFUtility.exe を探す）からは自動更新されないので、初回だけ手で入れ替える。
+v0.3.3 以前の 1 ファイル版（PDFUtility.exe を探す）と v0.6.1 以前の 1 ファイル版からは自動更新されないので、初回だけ手で入れ替える。
+1 ファイル版は Release の Relier-onefile.exe を落として exe 自身を差し替える（apply_onefile_and_restart）。
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from pdftool import __version__
 
 REPO = "mkt918/pdftool"
 ASSET_NAME = "Relier.zip"
+ONEFILE_ASSET_NAME = "Relier-onefile.exe"   # 1 ファイル版の更新用（exe そのもの）
 LEGACY_ASSET_NAME = "PDFUtility.zip"   # 改名前（v0.6.1 以前）の版が探す名前。Release に同じ中身を添付して橋渡しする
 STAGING_DIR = "_update"        # アプリのフォルダ内に新しい版を展開する場所
 API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -64,7 +66,8 @@ def is_onefile() -> bool:
     return is_frozen() and not (Path(sys.executable).parent / "_internal").is_dir()
 
 
-def check_latest(current: str = __version__, *, opener: Callable | None = None) -> UpdateInfo | None:
+def check_latest(current: str = __version__, *, opener: Callable | None = None,
+                 onefile: bool | None = None) -> UpdateInfo | None:
     """新しい版があれば UpdateInfo、無ければ None。通信失敗は例外を投げる（呼び出し側で握りつぶす）。"""
     import urllib.request          # 起動を軽くするため、使うときに読み込む（裏のスレッドで呼ばれる）
 
@@ -76,7 +79,9 @@ def check_latest(current: str = __version__, *, opener: Callable | None = None) 
     if not tag or not is_newer(tag, current):
         return None
     assets = data.get("assets", [])
-    for name in (ASSET_NAME, LEGACY_ASSET_NAME):       # 新しい名前を優先し、無ければ旧名で探す
+    if onefile is None:
+        onefile = is_onefile()
+    for name in ((ONEFILE_ASSET_NAME,) if onefile else (ASSET_NAME, LEGACY_ASSET_NAME)):       # 新しい名前を優先し、無ければ旧名で探す
         for a in assets:
             if a.get("name") == name:
                 digest = str(a.get("digest") or "")
@@ -124,6 +129,42 @@ def extract_update(zip_path: Path, staging: Path) -> Path:
             return root
     shutil.rmtree(staging, ignore_errors=True)
     raise RuntimeError("更新ファイルの中にアプリが見つかりません")
+
+
+def prepare_onefile_update(info: UpdateInfo, app_dir: Path,
+                           progress: Callable[[tuple[int, int]], None] | None = None) -> Path:
+    """1 ファイル版: 新しい exe を app_dir/_update.exe に落とす。戻り値は apply_onefile_and_restart() に渡す。"""
+    return download_update(info, app_dir / f"{STAGING_DIR}.exe", progress)
+
+
+def apply_onefile_and_restart(new_exe: Path, current_exe: Path | None = None) -> None:
+    """落とした exe で現在の exe を置き換えて起動し直す（呼び出し後、アプリは終了すること）。
+
+    終了後に走るバッチが、exe のロックが外れるまで上書きを繰り返し、成功したら起動する。
+    30 秒たっても入れ替えられなければ、新しい exe を消して古い版を起動する。
+    """
+    cur = Path(current_exe or sys.executable)
+    bat = cur.parent / "_pdftool_update.bat"
+    lines = [
+        "@echo off",
+        "setlocal",
+        f'cd /d "{cur.parent}"',
+        "set /a n=0",
+        ":retry",
+        "ping -n 2 127.0.0.1 >nul",
+        f'move /y "{new_exe}" "{cur}" >nul 2>nul',
+        "if errorlevel 1 (",
+        "  set /a n+=1",
+        "  if %n% lss 30 goto retry",
+        f'  del "{new_exe}" >nul 2>nul',
+        ")",
+        f'start "" "{cur}"',
+        '(goto) 2>nul & del "%~f0"',
+    ]
+    bat.write_text("\r\n".join(lines) + "\r\n", encoding="mbcs")
+    env = {k: v for k, v in os.environ.items() if not (k.startswith("_PYI") or k == "_MEIPASS2")}
+    flags = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen(["cmd", "/c", str(bat)], env=env, creationflags=flags, close_fds=True)
 
 
 def prepare_update(info: UpdateInfo, app_dir: Path,
