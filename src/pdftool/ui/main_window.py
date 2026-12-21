@@ -74,7 +74,7 @@ from pdftool.utils import updater
 from pdftool.utils.gs_locator import find_ghostscript, ghostscript_version
 from pdftool.utils.worker import ThumbnailWorker, Worker, pil_to_qimage
 
-APP_TITLE = "PDF ユーティリティ"
+APP_TITLE = "Relier"
 
 
 def _render_ref_image(ref, password: str | None, dpi: int = 110) -> QImage:

@@ -75,8 +75,8 @@ where gswin64c
    （ビルド時にこの実機の Ghostscript から必要な部分をコピーして埋め込むため、ビルドする
    マシンには手順2が必要。**使う側のPCには不要**）
 2. [build.bat](build.bat) をダブルクリック（初回は PyInstaller のインストールが入るので数分かかります）
-3. `dist\PDFユーティリティ\` フォルダができるので、**フォルダごと**好きな場所へコピーして、
-   中の `PDFユーティリティ.exe` を起動する（`_internal` フォルダも必要です。ショートカットを作ると便利）
+3. `dist\Relier\` フォルダができるので、**フォルダごと**好きな場所へコピーして、
+   中の `Relier.exe` を起動する（`_internal` フォルダも必要です。ショートカットを作ると便利）
 
 フォルダは約200MB(PySide6・pypdfium2・Ghostscriptを全部同梱)。
 v0.3.3 までは1ファイルの `.exe` でしたが、起動のたびに中身を一時フォルダへ展開していて遅かったため、
@@ -84,7 +84,7 @@ v0.4.0 からフォルダ形式にしました（起動は数秒→約2秒）。
 `.exe` にも PDF をドラッグ&ドロップして開けます。
 
 コードを変更した後など、作り直したいときは `build.bat` をもう一度実行してください
-（`dist\PDFユーティリティ\` は作り直されます）。
+（`dist\Relier\` は作り直されます）。
 
 **ライセンスについて**: Ghostscript は AGPL のソフトです。この `.exe` は個人利用の範囲で
 配布・公開しない前提であれば問題になりません。**もし将来この `.exe` を誰かに渡す・
@@ -92,13 +92,13 @@ v0.4.0 からフォルダ形式にしました（起動は数秒→約2秒）。
 （AGPLは組み合わせた成果物のソース提供を義務づけるため）。詳細は
 [docs/PLAN.md](docs/PLAN.md) の「ライセンスに関する注意」を参照してください。
 
-**配布と自動更新**: GitHub Releases（<https://github.com/mkt918/pdftool/releases>）で `PDFUtility.zip` を公開しており、
+**配布と自動更新**: GitHub Releases（<https://github.com/mkt918/pdftool/releases>）で `Relier.zip` を公開しており（v0.6.1 以前の自動更新用に同じ中身の `PDFUtility.zip` も添付）、
 起動時に最新版を確認して、ステータスバーの「新しい版に更新」ボタンからフォルダごと差し替えられます。
-**v0.3.3 以前（1ファイルの exe）からは自動更新されません**。最初の1回だけ、Releases から `PDFUtility.zip` を
+**v0.3.3 以前（1ファイルの exe）からは自動更新されません**。最初の1回だけ、Releases から `Relier.zip` を
 ダウンロード・展開して、古い `.exe` の代わりに使ってください。
-Releases の **Assets** にある `PDFUtility.zip`（約97MB）を選んでください。その下の「Source code (zip)」はソースだけ（約100KB）で、アプリは入っていません。
+Releases の **Assets** にある `Relier.zip`（約97MB）を選んでください。その下の「Source code (zip)」はソースだけ（約100KB）で、アプリは入っていません。
 
-**1ファイル版**: `PDFUtility-onefile.exe` も Releases に置いています（v0.4.1〜）。展開せずにそのまま起動できますが、
+**1ファイル版**: `Relier-onefile.exe` も Releases に置いています（v0.4.1〜）。展開せずにそのまま起動できますが、
 起動のたびに中身を展開するので遅く（数秒）、自動更新もできません（「更新」ボタンを押すとリリースページを開きます）。
 ふだん使いはフォルダ版を勧めます。作り直すときは `.venv\Scripts\pyinstaller --noconfirm pdftool_onefile.spec`。
 同梱の Ghostscript (AGPL) のソースは <https://ghostscript.com/releases/> にあり、このリポジトリのソースと合わせて入手できます。

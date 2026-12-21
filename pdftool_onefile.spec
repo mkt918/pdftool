@@ -51,14 +51,14 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
-# 出力: dist/PDFUtility-onefile.exe（Release の添付名。v0.3.3 以前が探す PDFUtility.exe とは別名にする）
+# 出力: dist/Relier-onefile.exe（Release の添付名。v0.3.3 以前が探す PDFUtility.exe とは別名にする）
 exe = EXE(
     pyz,
     a.scripts,
     a.binaries,
     a.datas,
     [],
-    name='PDFUtility-onefile',
+    name='Relier-onefile',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

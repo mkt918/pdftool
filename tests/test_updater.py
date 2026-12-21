@@ -56,6 +56,25 @@ def test_check_latest_finds_asset():
     assert updater.check_latest("0.1.0", opener=_opener({"tag_name": "v9.0.0", "assets": []})) is None
 
 
+def test_check_latest_falls_back_to_legacy_asset_name():
+    data = {"tag_name": "v9.0.0", "assets": [
+        {"name": updater.LEGACY_ASSET_NAME, "browser_download_url": "https://e/old.zip", "size": 5},
+    ]}
+    info = updater.check_latest("0.1.0", opener=_opener(data))
+    assert info and info.url == "https://e/old.zip"
+
+
+def test_asset_names_match_release_script():
+    sys_path = str(Path(__file__).resolve().parent.parent / "scripts")
+    import sys
+    sys.path.insert(0, sys_path)
+    try:
+        import release
+    finally:
+        sys.path.remove(sys_path)
+    assert (release.ASSET, release.LEGACY_ASSET) == (updater.ASSET_NAME, updater.LEGACY_ASSET_NAME)
+
+
 def _make_release_zip(path: Path, version: str) -> None:
     """release.py と同じ形（フォルダ名ごと）の zip を作る。"""
     with zipfile.ZipFile(path, "w") as z:

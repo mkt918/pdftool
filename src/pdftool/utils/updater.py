@@ -3,7 +3,7 @@
 Qt に依存しない。UI からは run_worker() 経由で check_latest()/prepare_update() を呼ぶ。
 差し替えは exe 版（PyInstaller）のときだけ。開発実行（python -m pdftool）では確認のみ。
 
-配布はフォルダ形式（PDFユーティリティ.exe + _internal/）を zip にしたもの。
+配布はフォルダ形式（Relier.exe + _internal/）を zip にしたもの。
 v0.3.3 以前の 1 ファイル版（PDFUtility.exe を探す）からは自動更新されないので、初回だけ手で入れ替える。
 """
 
@@ -23,7 +23,8 @@ from typing import Callable
 from pdftool import __version__
 
 REPO = "mkt918/pdftool"
-ASSET_NAME = "PDFUtility.zip"
+ASSET_NAME = "Relier.zip"
+LEGACY_ASSET_NAME = "PDFUtility.zip"   # 改名前（v0.6.1 以前）の版が探す名前。Release に同じ中身を添付して橋渡しする
 STAGING_DIR = "_update"        # アプリのフォルダ内に新しい版を展開する場所
 API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
@@ -74,12 +75,14 @@ def check_latest(current: str = __version__, *, opener: Callable | None = None) 
     tag = str(data.get("tag_name", ""))
     if not tag or not is_newer(tag, current):
         return None
-    for a in data.get("assets", []):
-        if a.get("name") == ASSET_NAME:
-            digest = str(a.get("digest") or "")
-            sha = digest.split(":", 1)[1] if digest.startswith("sha256:") else None
-            return UpdateInfo(tag.lstrip("vV"), a["browser_download_url"], int(a.get("size", 0)), sha,
-                              str(data.get("body") or ""))
+    assets = data.get("assets", [])
+    for name in (ASSET_NAME, LEGACY_ASSET_NAME):       # 新しい名前を優先し、無ければ旧名で探す
+        for a in assets:
+            if a.get("name") == name:
+                digest = str(a.get("digest") or "")
+                sha = digest.split(":", 1)[1] if digest.startswith("sha256:") else None
+                return UpdateInfo(tag.lstrip("vV"), a["browser_download_url"], int(a.get("size", 0)), sha,
+                                  str(data.get("body") or ""))
     return None
 
 
