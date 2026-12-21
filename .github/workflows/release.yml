@@ -1,0 +1,145 @@
+# 新しい版を GitHub 上で作って Releases に公開する（PC の release.bat と同じ成果物）。
+#
+# 使い方: Actions タブ →「リリース」→ Run workflow で、版番号（例 0.5.1）と更新内容を入れて実行する。
+#   gh からなら: gh workflow run release.yml -f version=0.5.1 -f notes="$(cat notes.md)"
+#   （画面の入力欄は 1 行だけ。改行は \n と書けば改行になる。gh からなら複数行のまま渡せる）
+# Release の本文 = 入力した更新内容（利用者向けの要約）+ 前の版からマージした PR とコミットの一覧（自動）
+#                  + ダウンロードの案内（zip 版と 1 ファイル版の違い。自動）
+# 流れ: 版番号を更新 → テスト → Ghostscript を同梱してビルド（フォルダ版・1 ファイル版）
+#       → PDFUtility.zip を作る → main へコミット「vX.Y.Z」とタグを push → Release を公開。
+# どこかで失敗したら push も公開もしない。アプリの自動更新は Release の PDFUtility.zip を見る。
+#
+# プルリクエストでこのファイル・ビルド定義・scripts を変えたときは、公開せずにテストとビルドだけ行う。
+name: リリース
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版番号（例 0.5.1。v は付けない）"
+        required: true
+      notes:
+        description: "更新内容の要約（利用者向け。\\n で改行。変更の一覧とダウンロードの案内は自動で付く）"
+        required: true
+        default: ""
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "pdftool.spec"
+      - "pdftool_onefile.spec"
+      - "scripts/**"
+      - "requirements.txt"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      PUBLISH: ${{ github.event_name == 'workflow_dispatch' }}
+      VERSION: ${{ inputs.version }}
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: main 以外からの公開を止める
+        if: env.PUBLISH == 'true' && github.ref != 'refs/heads/main'
+        run: |
+          Write-Error "リリースは main から実行してください（今: $env:GITHUB_REF）"
+          exit 1
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 同じ版のタグが無いか確かめる
+        if: env.PUBLISH == 'true'
+        run: |
+          git fetch --tags --force
+          if (git tag --list "v$env:VERSION") {
+            Write-Error "タグ v$env:VERSION はもうあります"
+            exit 1
+          }
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: 依存を入れる
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt "pyinstaller>=6.16"
+
+      - name: Ghostscript を入れる
+        run: |
+          choco install ghostscript -y --no-progress
+          $gs = Get-ChildItem "C:\Program Files\gs\gs*\bin\gswin64c.exe" | Sort-Object FullName | Select-Object -Last 1
+          if (-not $gs) { Write-Error "Ghostscript が入りませんでした"; exit 1 }
+          & $gs.FullName --version
+          "PDFTOOL_GS=$($gs.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: 版番号を更新する
+        if: env.PUBLISH == 'true'
+        run: python scripts/ci_release.py bump $env:VERSION
+
+      - name: テスト
+        timeout-minutes: 20
+        # 固まったときにどのテストかが分かるよう、10 分動かなければスタックを出す
+        run: python -m pytest -q -o faulthandler_timeout=600
+
+      - name: ビルド
+        run: |
+          python scripts/bundle_ghostscript.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pyinstaller --noconfirm pdftool.spec
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pyinstaller --noconfirm pdftool_onefile.spec
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/ci_release.py package
+
+      - name: Release の本文を作る
+        env:
+          NOTES: ${{ inputs.notes }}
+        run: |
+          $v = if ($env:VERSION) { $env:VERSION } else { "0.0.0" }
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP\notes_in.md", "$env:NOTES".Replace('\n', "`n"))
+          python scripts/ci_release.py notes $v "$env:RUNNER_TEMP\notes_in.md" "$env:RUNNER_TEMP\notes.md"
+
+      - name: ビルド結果を保存する（確認用）
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PDFUtility-build
+          path: |
+            dist/PDFUtility.zip
+            dist/PDFUtility-onefile.exe
+          retention-days: 3
+
+      - name: コミットとタグを push する
+        if: env.PUBLISH == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/pdftool/__init__.py
+          git commit -m "v$env:VERSION"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git tag "v$env:VERSION"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git push --atomic origin HEAD:main "v$env:VERSION"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Release を公開する
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$env:VERSION" dist/PDFUtility.zip dist/PDFUtility-onefile.exe `
+            --title "v$env:VERSION" --notes-file "$env:RUNNER_TEMP\notes.md" --verify-tag

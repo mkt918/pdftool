@@ -12,6 +12,20 @@ import pytest
 from pdftool.utils import updater
 
 
+def _ansi_can_write_japanese() -> bool:
+    """システムの ANSI コードページ（mbcs）で日本語を書けるか。英語版 Windows（GitHub Actions のランナー）では書けない。"""
+    try:
+        "PDFユーティリティ".encode("mbcs")
+        return True
+    except (LookupError, UnicodeEncodeError):
+        return False
+
+
+# 切り替え用バッチは mbcs で書く（日本語 Windows 前提）。日本語を書けない環境では確かめられないので飛ばす
+needs_japanese_ansi = pytest.mark.skipif(not _ansi_can_write_japanese(),
+                                         reason="システムの文字コードで日本語を書けない（日本語 Windows でのみ実行）")
+
+
 def test_parse_and_compare():
     assert updater.parse_version("v0.2.10") == (0, 2, 10)
     assert updater.is_newer("v0.10.0", "0.9.9")
@@ -66,6 +80,7 @@ def test_extract_update_rejects_unknown_zip(tmp_path: Path):
     assert not (tmp_path / "_update").exists()
 
 
+@needs_japanese_ansi
 def test_apply_writes_batch(tmp_path: Path, monkeypatch):
     launched = []
     monkeypatch.setattr(updater.subprocess, "Popen", lambda *a, **k: launched.append((a, k)))
@@ -80,6 +95,7 @@ def test_apply_writes_batch(tmp_path: Path, monkeypatch):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="cmd のバッチを実際に走らせる")
+@needs_japanese_ansi
 def test_apply_batch_really_swaps_folder(tmp_path: Path, monkeypatch):
     """バッチを実際に実行して、_internal と exe が新しい版に入れ替わることを確かめる。"""
     app = tmp_path / "アプリ"
