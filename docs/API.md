@@ -811,3 +811,69 @@ FinishPanel の「書き込みを含める」が `ink_marks()` を読んで保�
 - `ThumbnailModel.set_decorator(name, fn|None)` — `fn(row, ref, pixmap, page_w_pt) -> pixmap`。`has_decorator(name)`、`visible_page_width_pt(ref)`
 - `ui/overlay.py`: `paint_stamps` / `paint_split_lines` / `paint_sheet_badge`。ページ番号・透かし・ラベル（`FinishPanel`）、
   面付けの用紙番号札（同）、半分に分ける分割線（`PageOpsPanel.halve_preview_check`）を、設定を動かすたびにサムネイルへ重ねる。
+
+
+---
+
+## v0.6（2026-12-21）: 文書タブ・ドロップ選択・対象ページ・統合履歴・リボン
+
+設計は [PLAN_v0.6.md](PLAN_v0.6.md)。**core/ は変更していない**（すべて UI 層）。
+
+### 文書タブ（ui/session.py, ui/main_window.py）
+
+```python
+@dataclass(eq=False)
+class DocumentSession:            # 1 タブ = 1 つの編集セッション
+    page_list: PageList
+    selection: list[int]          # 退避中のサムネイル選択
+    ink: tuple | None             # 退避中の書き込み（ViewerWidget.export_ink_state）
+    marks: tuple | None           # 退避中の墨消し指定（FinishPanel.export_marks_state）
+    undo_kinds / redo_kinds: list[str]   # 元に戻す履歴（"pages" / "ink" / "marks"）
+    def display_name(self) -> str
+```
+
+- サムネイル一覧・ビューア・各パネルは**全タブで 1 組を共有**し、切替時に退避／復元する。そのため
+  `window.model` / `window.view` / `window.page_list` は従来どおり「いま表示中のタブ」を指す（パネル側の変更なし）。
+- `MainWindow`: `sessions`（タブ順）, `sessions_current`, `open_tab(path)`（新しいタブで開く）,
+  `open_pdf(path)`（表示中のタブの文書を置き換える。未開なら新規タブ）, `close_tab(index=None)`（未保存なら確認。
+  処理の実行中は閉じない）, `session_unsaved(session)`, `set_doc_tab_position("top"|"left")`（設定 `doc_tab_position`）。
+  ショートカット: Ctrl+W 閉じる / Ctrl+Tab・Ctrl+Shift+Tab 切替。
+- `has_unsaved()` は全タブを見る。`open_files()`（起動引数・「開く」）は 1 ファイル 1 タブ。「結合…」は表示中の文書の末尾へ。
+- `ViewerWidget.export_ink_state()/import_ink_state()`、`FinishPanel.export_marks_state()/import_marks_state()/unsaved_marks_in()` を追加。
+
+### ドロップ時の選択（ui/drop_dialog.py）
+
+```python
+class DropChoice(Enum): NEW_TAB, HEAD, AT, TAIL
+DropChoiceDialog.ask(parent, n_files, at: int | None, page_count) -> DropChoice | None
+describe_position(at, page_count) -> str
+```
+
+文書を開いているときのドロップで出る。ボタンは上「別タブで開く」（Enter の既定）／中央「頭に挿入」「該当場所に挿入」「後ろに挿入」／
+下「キャンセル」。`at` が None（ページ一覧の外）のときは「該当場所」を押せない。何も開いていなければ聞かずに 1 ファイル 1 タブで開く。
+テストでは `window._ask_drop_choice(n, at)` を差し替える（conftest の既定は「該当場所」）。Shift+ドロップの「開き直し」は廃止。
+
+### 対象ページ（ui/widgets.py の TargetPagesBox）
+
+全ページ／選択ページ／範囲指定 + 全選択・全解除。選んだページはサムネイルの選択そのもの（`view.selected_rows()`）。
+ページ編集タブの上部に置き、「全解除」は `window.select_none()`（Ctrl+Shift+A）。「新しい PDF として保存」「プレビュー」は
+`FinishPanel.target_refs()`（選んだページ。未選択・ビューア表示中は全ページ）を対象にする。
+ページ編集タブの上部（スクロールの外）に「プレビュー」「新しい PDF として保存」「キャンセル」と進み具合を固定した
+（ボタンの持ち主は FinishPanel のまま。置き場所だけ PageEditPanel）。
+
+### 元に戻す／やり直し（MainWindow.undo / redo）
+
+ページ編集（`ThumbnailModel.page_edited`）・書き込み（`ViewerWidget.ink_edited`）・墨消しの範囲指定
+（`FinishPanel.marks_edited`）を、した順に 1 本の履歴（`DocumentSession.undo_kinds`）に積む。履歴はタブごと。
+ビューア自身の「1つ戻す」（U キー）で戻した分は履歴からも外れ、二重に戻らない。`ViewerWidget.redo_ink()`、
+`FinishPanel.undo_marks()/redo_marks()` を追加。
+
+### リボン（ui/commands.py, ui/ribbon.py, ui/ribbon_editor.py）
+
+- `CommandRegistry`: 命令 id → `Command(text, action | widget)`。`MainWindow.commands` に登録（`_build_toolbar`）。
+- `RibbonBar(registry, layout)`: クイックアクセス + タブ + グループ。折りたたみ可（設定 `ribbon_collapsed`）。
+- 並びは `{"quick": [id…], "tabs": [{"title", "groups": [{"title", "items": [id…]}]}]}`。設定 `ribbon_layout_v1`（JSON）に保存。
+  `sanitize_layout()` が知らない id を捨て、使えなければ初期配置（`DEFAULT_LAYOUT`）に戻す。
+- `RibbonEditorDialog`: 命令の追加・削除・並べ替え・名前の変更・タブ／グループの追加・初期状態に戻す。
+  `MainWindow.customize_ribbon()` / `apply_ribbon_layout(layout | None)`。
+- 旧ツールバーは廃止。サムネイルの大きさ・文書タブの位置のコンボボックスは「表示」タブの部品として並ぶ。

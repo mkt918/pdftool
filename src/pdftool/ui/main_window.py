@@ -732,6 +732,9 @@ class MainWindow(QMainWindow):
         session = self._session_at(index)
         if session is None:
             return False
+        if self._workers:                      # 書き出し・保存などの途中。終わる前に文書を閉じると結果の行き先が無くなる
+            self.statusBar().showMessage("処理の実行中はタブを閉じられません。終わってから閉じてください。", 6000)
+            return False
         if self.session_unsaved(session) and not self._confirm_discard("閉じる"):
             return False
         was_current = session is self.sessions_current

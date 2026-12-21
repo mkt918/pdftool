@@ -3,7 +3,7 @@
 削除・回転・並べ替え・保存はツールバー / サムネイル上のドラッグ操作で行う。
 このパネルが担当するのは、ツールバーではやりにくい操作:
   - 範囲文字列（'1-5,8,10-12'）によるページ選択
-  - 任意位置への PDF 挿入（末尾への結合はツールバーの「結合…」で足りる）
+  - 任意位置への PDF 挿入（末尾への結合はリボンの「結合…」で足りる）
   - 分割（選択ページ / 全ページを別ファイルへ書き出す）
   - ページを半分に分ける（A3 見開き → A4 2 ページ。編集状態の変更なので Undo できる）
   - 白紙ページの検出（見つけて選択するだけ。削除は確認してから）
@@ -133,11 +133,13 @@ class PageOpsPanel(PanelBase):
         self.select_btn.clicked.connect(self._select_by_spec)
         select_lay.addWidget(self.select_btn)
         lay.addWidget(select_box)
+        # 「対象ページ」欄（ページ編集タブの上部）が同じ範囲指定を持つので、重ねて出さない（部品は残す）
+        select_box.setVisible(False)
 
         insert_box = QGroupBox("挿入（結合）")
         insert_lay = QVBoxLayout(insert_box)
         self.insert_btn = QPushButton("選択ページの前に PDF を挿入…")
-        self.insert_btn.setToolTip("末尾に結合するだけならツールバーの「結合…」で十分です")
+        self.insert_btn.setToolTip("末尾に結合するだけならリボンの「結合…」で十分です")
         self.insert_btn.clicked.connect(self._insert_pdf)
         insert_lay.addWidget(self.insert_btn)
         lay.addWidget(insert_box)

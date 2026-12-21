@@ -207,6 +207,8 @@ class RibbonBar(QWidget):
         for cid in layout.get("quick", []):
             w = self._make_button(cid)
             if w is not None:
+                if isinstance(w, QToolButton):
+                    w.setStyleSheet("QToolButton { min-height: 22px; padding: 1px 8px; }")   # 上の 1 行は低く
                 self.quick_row.addWidget(w)
         self.quick_row.addStretch(1)
         for tab in layout["tabs"]:
