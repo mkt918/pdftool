@@ -33,6 +33,10 @@ RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
 TIMEOUT = 10
 
 
+class UpdateCancelled(Exception):
+    """ダウンロード中にユーザーが中止した（Worker が「中断」として扱う名前）。"""
+
+
 @dataclass(frozen=True)
 class UpdateInfo:
     version: str        # "0.2.0"
@@ -91,8 +95,12 @@ def check_latest(current: str = __version__, *, opener: Callable | None = None,
     return None
 
 
-def download_update(info: UpdateInfo, dest: Path, progress: Callable[[tuple[int, int]], None] | None = None) -> Path:
-    """info の zip を dest へ落とす。サイズ・SHA256 が合わなければ消して例外。"""
+def download_update(info: UpdateInfo, dest: Path, progress: Callable[[tuple[int, int]], None] | None = None,
+                    cancel: Callable[[], bool] | None = None) -> Path:
+    """info の zip を dest へ落とす。サイズ・SHA256 が合わなければ消して例外。cancel() が True なら中止。
+
+    progress には (落とした量, 全体) を渡す。prepare_update は段階の切り替えも文字列（"extract"）で渡す。
+    """
     import urllib.request
 
     req = urllib.request.Request(info.url, headers={"User-Agent": "pdftool"})
@@ -101,7 +109,9 @@ def download_update(info: UpdateInfo, dest: Path, progress: Callable[[tuple[int,
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r, open(dest, "wb") as f:
             total = int(r.headers.get("Content-Length") or info.size or 0)
-            while chunk := r.read(1 << 20):
+            while chunk := r.read(1 << 18):
+                if cancel and cancel():
+                    raise UpdateCancelled()
                 f.write(chunk)
                 h.update(chunk)
                 done += len(chunk)
@@ -132,9 +142,10 @@ def extract_update(zip_path: Path, staging: Path) -> Path:
 
 
 def prepare_onefile_update(info: UpdateInfo, app_dir: Path,
-                           progress: Callable[[tuple[int, int]], None] | None = None) -> Path:
+                           progress: Callable[[tuple[int, int]], None] | None = None,
+                           cancel: Callable[[], bool] | None = None) -> Path:
     """1 ファイル版: 新しい exe を app_dir/_update.exe に落とす。戻り値は apply_onefile_and_restart() に渡す。"""
-    return download_update(info, app_dir / f"{STAGING_DIR}.exe", progress)
+    return download_update(info, app_dir / f"{STAGING_DIR}.exe", progress, cancel)
 
 
 def apply_onefile_and_restart(new_exe: Path, current_exe: Path | None = None) -> None:
@@ -168,9 +179,12 @@ def apply_onefile_and_restart(new_exe: Path, current_exe: Path | None = None) ->
 
 
 def prepare_update(info: UpdateInfo, app_dir: Path,
-                   progress: Callable[[tuple[int, int]], None] | None = None) -> Path:
+                   progress: Callable[[object], None] | None = None,
+                   cancel: Callable[[], bool] | None = None) -> Path:
     """ダウンロードして app_dir/_update に展開する。戻り値は apply_and_restart() に渡すフォルダ。"""
-    zip_path = download_update(info, app_dir / f"{STAGING_DIR}.zip", progress)
+    zip_path = download_update(info, app_dir / f"{STAGING_DIR}.zip", progress, cancel)
+    if progress:
+        progress("extract")
     return extract_update(zip_path, app_dir / STAGING_DIR)
 
 

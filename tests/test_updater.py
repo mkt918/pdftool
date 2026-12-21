@@ -159,3 +159,20 @@ def test_is_onefile_only_when_frozen_without_internal(tmp_path: Path, monkeypatc
     assert updater.is_onefile()                     # 隣に _internal が無い
     (tmp_path / "_internal").mkdir()
     assert not updater.is_onefile()                 # フォルダ形式
+
+
+class _Body(_Resp):
+    headers: dict = {}
+
+
+def test_download_cancel_removes_partial(tmp_path: Path, monkeypatch):
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _Body(b"x" * 1000))
+    info = updater.UpdateInfo("9.0.0", "https://e/x.zip", 1000, None, "")
+    dest = tmp_path / "u.zip"
+    with pytest.raises(updater.UpdateCancelled):
+        updater.download_update(info, dest, cancel=lambda: True)
+    assert not dest.exists()
+    seen = []
+    updater.download_update(info, dest, seen.append)
+    assert seen[-1] == (1000, 1000)
