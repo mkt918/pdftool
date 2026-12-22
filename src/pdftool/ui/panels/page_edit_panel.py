@@ -85,7 +85,11 @@ class PageEditPanel(PanelBase):
         outer.setContentsMargins(0, 0, 0, 0)
         # 上部に固定する部分（スクロールしても隠れない）: 対象ページの選び方と、保存まわりのボタン
         self.target_box = TargetPagesBox(window)
-        outer.addWidget(self.target_box)
+        holder = QWidget()                      # 他のパネルと左右の余白を揃える（枠そのものに余白を付けると見出しが重なる）
+        hl = QVBoxLayout(holder)
+        hl.setContentsMargins(10, 0, 10, 0)
+        hl.addWidget(self.target_box)
+        outer.addWidget(holder)
         self.save_bar = self._build_save_bar(finish)
         outer.addWidget(self.save_bar)
         area = self.scroll = QScrollArea()

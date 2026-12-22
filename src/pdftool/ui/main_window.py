@@ -298,9 +298,9 @@ class MainWindow(QMainWindow):
                "ページ編集の項目をすべて出す／閉じる")
         act("insert_pdf", "PDF を挿入…", lambda: (self._open_section("insert", "PDF を挿入"), pageops._insert_pdf()),
             None, "選択ページの前に PDF を挿入する", needs_doc=True)
-        toggle("halve", "ページを分ける", lambda: self._open_section("halve", "ページを半分に分ける"),
+        toggle("halve", "半分に分ける", lambda: self._open_section("halve", "ページを半分に分ける"),
                "見開きなどを左右（上下）2 ページに分ける設定を開く／閉じる", needs_doc=True)
-        toggle("split", "分割", lambda: self._open_section("split", "分割"),
+        toggle("split", "別ファイルに分割", lambda: self._open_section("split", "分割"),
                "選んだページを別の PDF にする・1 ページずつに分ける設定を開く／閉じる", needs_doc=True)
         toggle("blank", "白紙を探す", lambda: self._open_section("blank", "白紙ページの検出"),
                "白紙のページを探して選ぶ設定を開く／閉じる", needs_doc=True)
