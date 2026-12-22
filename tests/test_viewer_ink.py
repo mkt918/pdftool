@@ -184,7 +184,7 @@ def test_save_with_ink_via_finish_panel(win, tmp_path: Path, monkeypatch):
     vw.set_tool("pen")
     _drag(vw.right, [(0.1, 0.5), (0.9, 0.5)])
     panel = win.panels[3]
-    assert "1 ページ・1 本" in panel.ink_label.text()
+    assert "1 ページ・1 個" in panel.ink_label.text()
     vw.ink_bar.save_btn.click()                            # 仕上げタブへ。書き込みの項目がオンになる
     assert win.tabs.currentWidget() is win.page_edit and panel.ink_box.isChecked()
     panel.run_btn.click()

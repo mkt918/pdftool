@@ -29,6 +29,10 @@ from pdftool.ui.icons import icon_for
 SETTINGS_KEY = "ribbon_layout_v2"      # v1（表示タブのある旧配置）は読み捨てて、新しい初期配置から始める
 SEPARATOR = "|"                        # 並びの中の縦線（命令ではない）
 COLLAPSED_KEY = "ribbon_collapsed"
+REVISION_KEY = "ribbon_layout_rev"     # 保存済みの並びに反映した初期配置の版
+REVISION = 3                           # 3: 書き出しの 3 つをホームへ移し、書き足しに「挿入」を追加
+_MOVED_TO_HOME = ("panel_export", "panel_compress", "panel_batch")
+_INSERT_ITEMS = ("ins_text", "ins_shape", "ins_image")
 
 DEFAULT_LAYOUT: dict = {
     # 1 行目は常に見える（どのタブを開いていても）。表示まわりの操作もここに置く
@@ -39,19 +43,16 @@ DEFAULT_LAYOUT: dict = {
             {"title": "元に戻す", "items": ["undo", "redo"]},
             {"title": "選択", "items": ["select_all", "select_none"]},
             {"title": "ページ", "items": ["rot_l", "rot_r", "delete", "to_head", "to_tail"]},
+            {"title": "書き出し", "items": ["panel_export", "panel_compress", "panel_batch"]},
         ]},
         {"title": "ページ編集", "groups": [
             {"title": "整える", "items": ["panel_pageedit", "insert_pdf", "halve", "split", "blank", "trim"]},
         ]},
         {"title": "書き足し", "groups": [
+            {"title": "挿入", "items": ["ins_text", "ins_shape", "ins_image"]},
             {"title": "追加する", "items": ["stamp_number", "stamp_watermark", "stamp_label", "impose"]},
             {"title": "墨消し・書き込み", "items": ["redact", "ink"]},
             {"title": "保存", "items": ["finish_preview", "finish_save", "finish_cancel"]},
-        ]},
-        {"title": "書き出し", "groups": [
-            {"title": "画像", "items": ["panel_export"]},
-            {"title": "軽くする", "items": ["panel_compress"]},
-            {"title": "まとめて", "items": ["panel_batch"]},
         ]},
         {"title": "マイタブ", "groups": [
             {"title": "お気に入り項目", "items": []},
@@ -86,6 +87,30 @@ def sanitize_layout(data, known: set[str]) -> dict | None:
     return {"quick": quick, "tabs": tabs}
 
 
+def upgrade_layout(layout: dict) -> dict:
+    """編集して保存してある並びに、v0.8 の初期配置の変更を一度だけ反映する。"""
+    layout = copy.deepcopy(layout)
+    tabs = {t["title"]: t for t in layout["tabs"]}
+    home, old, extra = tabs.get("ホーム"), tabs.get("書き出し"), tabs.get("書き足し")
+    used = {i for t in layout["tabs"] for g in t["groups"] for i in g["items"]}
+    if home is not None and old is not None:
+        moved = [i for g in old["groups"] for i in g["items"] if i in _MOVED_TO_HOME]
+        in_home = {i for g in home["groups"] for i in g["items"]}
+        add = [i for i in moved if i not in in_home]
+        if add:
+            home["groups"].append({"title": "書き出し", "items": add})
+        if moved:
+            for g in old["groups"]:
+                g["items"] = [i for i in g["items"] if i not in _MOVED_TO_HOME]
+            old["groups"] = [g for g in old["groups"] if any(i != SEPARATOR for i in g["items"])]
+            if not old["groups"]:
+                layout["tabs"].remove(old)
+    missing = [i for i in _INSERT_ITEMS if i not in used]
+    if extra is not None and missing:
+        extra["groups"].insert(0, {"title": "挿入", "items": missing})
+    return layout
+
+
 def load_layout(settings, known: set[str]) -> dict:
     """設定から読む。無い・壊れている・使えないときは初期配置。"""
     raw = settings.value(SETTINGS_KEY, "")
@@ -95,12 +120,16 @@ def load_layout(settings, known: set[str]) -> dict:
         except (ValueError, TypeError):
             lay = None
         if lay is not None:
+            if int(settings.value(REVISION_KEY, 0) or 0) < REVISION:
+                lay = sanitize_layout(upgrade_layout(lay), known) or lay
+                save_layout(settings, lay)
             return lay
     return sanitize_layout(default_layout(), known) or default_layout()
 
 
 def save_layout(settings, layout: dict) -> None:
     settings.setValue(SETTINGS_KEY, json.dumps(layout, ensure_ascii=False))
+    settings.setValue(REVISION_KEY, REVISION)
 
 
 def reset_layout(settings) -> None:
@@ -218,6 +247,8 @@ class RibbonBar(QWidget):
             b.setIconSize(QSize(30, 30))
             b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
             b.setMinimumWidth(62)
+        if cmd.action.menu() is not None:          # 図形のように、押すと一覧が出るボタン
+            b.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         b.setToolTip(cmd.action.toolTip() or cmd.text)
         b.setProperty("commandId", cid)
         return b

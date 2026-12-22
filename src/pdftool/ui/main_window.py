@@ -48,6 +48,7 @@ from pdftool.core.compress import format_size
 from pdftool.core.document import PdfDocument, PdfEncryptedError, PdfError
 from pdftool.core.images import convert_images, is_image
 from pdftool.core.pageops import PageList, write_pages
+from pdftool.core.shapes import KIND_LABELS, load_image_blob
 from pdftool.ui.commands import CommandRegistry
 from pdftool.ui.ribbon import (
     COLLAPSED_KEY,
@@ -280,6 +281,8 @@ class MainWindow(QMainWindow):
         for a in (self.act_append, self.act_save, self.act_rot_l, self.act_rot_r, self.act_delete,
                   self.act_select_all, self.act_select_none, self.act_to_head, self.act_to_tail):
             self._doc_commands.append(a)
+        self.act_to_head.setIconText("先頭へ")        # リボンの幅を抑える（メニューや説明は長い名前のまま）
+        self.act_to_tail.setIconText("末尾へ")
         self.act_next_tab = QAction("次のタブ", self)
         self.act_next_tab.setShortcut(QKeySequence("Ctrl+Tab"))
         self.act_next_tab.triggered.connect(lambda: self.next_tab(1))
@@ -325,6 +328,16 @@ class MainWindow(QMainWindow):
             lambda: (self._open_section("finish_all", "書き足して保存"), finish._run()), None,
             "ページ番号・墨消しなどを反映して新しい PDF にする", needs_doc=True)
         act("finish_cancel", "仕上げをキャンセル", lambda: finish._cancel(), None, None)
+        act("ins_text", "文字", lambda: self._start_insert("text"), None,
+            "ページの上に文字を置く（ビューアが開きます）", needs_doc=True)
+        ins_shape = act("ins_shape", "図形", lambda: None, None, "四角・楕円・矢印などを置く（ビューアが開きます）",
+                        needs_doc=True)
+        self._shape_menu = QMenu(self)
+        for kind, label in KIND_LABELS.items():
+            self._shape_menu.addAction(label, lambda k=kind: self._start_insert(k))
+        ins_shape.setMenu(self._shape_menu)
+        act("ins_image", "画像…", self.insert_image_dialog, None, "画像ファイルをページに貼る（ビューアでは Ctrl+V でも貼れます）",
+            needs_doc=True)
         toggle("panel_export", "画像書き出し", lambda: self._open_panel(self.tabs.widget(0), "画像書き出し"),
                "ページを PNG・JPEG に書き出す設定を開く／閉じる")
         toggle("panel_compress", "圧縮", lambda: self._open_panel(self.tabs.widget(1), "圧縮"),
@@ -398,6 +411,36 @@ class MainWindow(QMainWindow):
         """仕上げの設定項目（ページ番号など）だけを出して、オンにする。"""
         self._open_section(key, title)
         box.setChecked(True)
+
+    # ------------------------------------------------------------------
+    # 図形・文字・画像の挿入
+    # ------------------------------------------------------------------
+    def _start_insert(self, kind: str) -> None:
+        self.act_viewer.setChecked(True)
+        if self.act_viewer.isChecked():
+            self.viewer.start_place(kind)
+            self.viewer.setFocus()
+
+    def insert_image_dialog(self) -> None:
+        if not self.page_list:
+            return
+        f, _ = QFileDialog.getOpenFileName(self, "貼り付ける画像を選ぶ", "",
+                                           "画像 (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp)")
+        if f:
+            self.insert_image_file(Path(f))
+
+    def insert_image_file(self, path: Path) -> None:
+        session = self.sessions_current
+
+        def loaded(blob) -> None:
+            if self.sessions_current is not session:       # 読み込み中にタブを替えた
+                return
+            self.act_viewer.setChecked(True)
+            self.viewer.insert_image(blob)
+            self.viewer.setFocus()
+
+        self.run_worker(load_image_blob, path, on_finished=loaded,
+                        on_error=lambda msg, _e: self.show_error(f"画像を読み込めませんでした: {path.name}\n{msg}"))
 
     def customize_ribbon(self) -> None:
         """リボンのユーザー設定画面を開く。OK でその場で組み直し、設定に保存する。"""
@@ -805,6 +848,7 @@ class MainWindow(QMainWindow):
 
     def close_tab(self, index: int | None = None) -> bool:
         """文書タブを閉じる（未保存なら確認）。閉じたら True。index 省略は表示中のタブ。"""
+        self.viewer.finish_editing()
         if index is None:
             index = self.doc_tabs.currentIndex()
         session = self._session_at(index)
@@ -978,7 +1022,10 @@ class MainWindow(QMainWindow):
         pl = self.page_list
         if not pl or self._saving:
             return
+        self.viewer.finish_editing()
         pages = pl.pages                       # 書き始めた時点の並びを保存する（保存中の編集は未保存のまま）
+        inks = self.finish_panel._current_inks()      # 書き込み（ペン・図形・文字・画像）も含めて保存する
+        by_index = {i: inks[r] for i, r in enumerate(pages) if r in inks}
         if not self.confirm_without_redactions(pages, "保存"):
             return
         default = pl.default_output_path()
@@ -993,7 +1040,11 @@ class MainWindow(QMainWindow):
         def finished(out: Path) -> None:
             pl.mark_saved(pages)
             end()
-            self.statusBar().showMessage(f"保存しました: {out.name}（{format_size(out.stat().st_size)}）", 8000)
+            # 保存中に書き足した分や、回転・削除で外れた分があれば未保存のまま（閉じるときに確認する）
+            if by_index and self.page_list is pl and self.viewer.ink_marks() == inks:
+                self.viewer.mark_ink_saved()
+            note = "。書き込みを PDF に焼き込みました" if by_index else ""
+            self.statusBar().showMessage(f"保存しました: {out.name}（{format_size(out.stat().st_size)}）{note}", 8000)
 
         def failed(message: str, e: object) -> None:
             end()
@@ -1012,7 +1063,7 @@ class MainWindow(QMainWindow):
         self.act_save.setEnabled(False)
         self.statusBar().showMessage("保存しています…")
         self.run_worker(
-            write_pages, pages, f, self.passwords_dict(),
+            write_pages, pages, f, self.passwords_dict(), inks=by_index or None,
             on_finished=finished, on_error=failed, on_cancelled=cancelled,
             on_progress=lambda p: self.statusBar().showMessage(f"保存しています… {p.current}/{p.total}"),
         )
@@ -1042,6 +1093,7 @@ class MainWindow(QMainWindow):
     def has_unsaved(self) -> bool:
         """保存していないページ編集・書き込み（ペン・蛍光ペン）・墨消しの指定がある。"""
         # すべてのタブを見る。描いて全部戻したら、失うものは無い
+        self.viewer.finish_editing()
         if any(self.session_unsaved(s) for s in self.sessions):
             return True
         ink = self.viewer.ink_dirty and self.viewer.ink_count() > 0

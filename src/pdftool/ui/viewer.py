@@ -6,6 +6,7 @@
 - 拡大・移動: Ctrl+ホイール／＋－キー／ボタン／ダブルクリックで拡大（カーソル位置が動かない）、ドラッグ・ホイール・
   矢印キーで移動、0 キーか「全体」で全体表示に戻る。中ボタンのドラッグはペン選択中でも移動できる。
   大きく拡大すると、見ているページだけ高解像度で描き直す
+- 図形・文字・画像: リボンの「挿入」で置き、閲覧中にクリックで選んで動かす・大きさを変える（ui/shape_tools.py）
 - 書き込み: ペン・蛍光ペン・消しゴム（ui/ink_tools.py）。書き込みはページの上の別レイヤーで、
   「書き込み: 表示中／非表示」（L）で一瞬で切り替えられる。線は PageRef ごとに持ち（回転・トリミングで
   ページの見た目が変わると別ページ扱い＝その書き込みは出ない）、保存は「仕上げ」タブが担当する。
@@ -20,7 +21,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from typing import Callable, Sequence
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QKeyEvent, QMouseEvent, QPainter, QPen, QWheelEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -35,11 +36,14 @@ from PySide6.QtWidgets import (
 
 from pdftool.core.ink import Stroke, distance_to_stroke
 from pdftool.core.pageops import PageRef
-from pdftool.ui.ink_tools import ERASER, HOLD_MS, NONE, InkState, InkToolBar, paint_stroke
+from pdftool.core.shapes import ImageBlob, Mark
+from pdftool.ui.ink_tools import ERASER, HOLD_MS, NONE, SHAPE, InkState, InkToolBar, paint_stroke
+from pdftool.ui.shape_tools import ShapeController, ShapeStyleBar
 from pdftool.ui.widgets import OverflowBar
 
 RequestFn = Callable[..., None]      # (ref, on_ready) か (ref, on_ready, dpi)
 CACHE_LIMIT = 16
+BASE_DPI = 150         # ふだんの描画の解像度（画像の幅からページの幅 pt を求めるのに使う）
 HI_DPI = 300           # 拡大して見るときに描き直す解像度
 HI_ZOOM = 2.0          # この倍率以上で高解像度を使う
 HI_LIMIT = 4
@@ -60,7 +64,8 @@ class _PageView(QWidget):
         self._align = align
         self._ink = ink
         self.ref: PageRef | None = None
-        self.strokes: list[Stroke] = []
+        self.strokes: list[Mark] = []                  # このページの書き込み（線と図形。置いた順）
+        self.shapes: ShapeController | None = None
         self._image: QImage | None = None
         self._empty = True       # True: 何も表示しない（見開きの空き側）
         self._failed = False     # 描画に失敗した
@@ -71,6 +76,7 @@ class _PageView(QWidget):
         self._hold.setInterval(HOLD_MS)
         self._hold.timeout.connect(self._on_hold)
         self.setMinimumSize(80, 80)
+        self.setMouseTracking(True)
 
     def show_image(self, image: QImage | None, empty: bool = False, failed: bool = False) -> None:
         self._image = image
@@ -123,14 +129,38 @@ class _PageView(QWidget):
         p.drawImage(rect, self._image)
         if self._ink.visible:                       # 書き込みレイヤー（非表示にしても内容は残る）
             p.setClipRect(rect)
-            for st in self.strokes:
-                paint_stroke(p, st, rect)
+            for st in (self.shapes.display_marks(self) if self.shapes else self.strokes):
+                if isinstance(st, Stroke):
+                    paint_stroke(p, st, rect)
+                else:
+                    self.shapes.paint(p, st, rect, self.ref)
             if self._points:
                 paint_stroke(p, self._ink.new_stroke(self._points), rect)
             p.setClipping(False)
         p.setPen(QPen(QColor(205, 208, 214)))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(rect.adjusted(0, 0, -1, -1))
+        if self._ink.visible and self.shapes:
+            self.shapes.paint_selection(p, self, rect)
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        if self.shapes:
+            self.shapes.place_editor()
+
+    def contextMenuEvent(self, e) -> None:
+        menu = self.shapes.build_menu(self, QPointF(e.pos())) if self.shapes and self._ink.tool == NONE else None
+        if menu is None:
+            e.ignore()
+            return
+        menu.exec(e.globalPos())
+
+    def mouseDoubleClickEvent(self, e: QMouseEvent) -> None:
+        if (self._ink.tool == NONE and e.button() == Qt.MouseButton.LeftButton and self.shapes
+                and self.shapes.double_click(self, e.position())):
+            return
+        if self._ink.tool == NONE:
+            e.ignore()                                  # ダブルクリックの拡大は台が受ける
 
     # -- 書き込み ---------------------------------------------------------------
     def update_cursor(self) -> None:
@@ -166,16 +196,24 @@ class _PageView(QWidget):
         if f is None or rect is None or not (0 <= f[0] <= 1 and 0 <= f[1] <= 1):
             return
         aspect = rect.height() / rect.width()
-        reach = max(0.012, 0.5 * max((s.width for s in self.strokes), default=0.0))     # 指す先の太さ程度は当たりにする
+        reach = max(0.012, 0.5 * max((s.width for s in self.strokes if isinstance(s, Stroke)), default=0.0))     # 指す先の太さ程度は当たりにする
         for k in range(len(self.strokes) - 1, -1, -1):                                  # 上に描いた線から
             st = self.strokes[k]
+            if not isinstance(st, Stroke):
+                continue                                                                  # 消しゴムは線だけ
             if distance_to_stroke(st, f[0], f[1], aspect) <= max(reach, st.width / 2 + 0.006):
                 self.erased.emit(self, k)
                 return
 
     def mousePressEvent(self, e: QMouseEvent) -> None:
         tool = self._ink.tool
-        if tool == NONE or e.button() != Qt.MouseButton.LeftButton or self.image_rect() is None:
+        if self.shapes and e.button() == Qt.MouseButton.LeftButton:
+            if tool in (NONE, SHAPE):
+                if not self.shapes.press(self, e.position()):
+                    e.ignore()
+                return
+            self.shapes.finish_editing()
+        if tool in (NONE, SHAPE) or e.button() != Qt.MouseButton.LeftButton or self.image_rect() is None:
             e.ignore()
             return
         f = self._frac(e.position(), clamp=False)
@@ -190,6 +228,20 @@ class _PageView(QWidget):
         self.update()
 
     def mouseMoveEvent(self, e: QMouseEvent) -> None:
+        if self.shapes and self._ink.tool in (NONE, SHAPE):
+            shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            if e.buttons() & Qt.MouseButton.LeftButton:
+                if not self.shapes.move(self, e.position(), shift):
+                    e.ignore()
+                return
+            if self._ink.tool == NONE:
+                cursor = self.shapes.hover_cursor(self, e.position())
+                if cursor is None:
+                    self.unsetCursor()
+                else:
+                    self.setCursor(cursor)
+            e.ignore()
+            return
         if self._ink.tool == ERASER and e.buttons() & Qt.MouseButton.LeftButton:
             self._erase_at(e.position())
             return
@@ -211,6 +263,10 @@ class _PageView(QWidget):
         self.update()
 
     def mouseReleaseEvent(self, e: QMouseEvent) -> None:
+        if self.shapes and self._ink.tool in (NONE, SHAPE) and e.button() == Qt.MouseButton.LeftButton:
+            if not self.shapes.release(self, e.position(), bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)):
+                e.ignore()
+            return
         if self._points is None or e.button() != Qt.MouseButton.LeftButton:
             e.ignore()
             return
@@ -472,10 +528,12 @@ class ViewerWidget(QWidget):
 
         self.ink_bar = InkToolBar(self._ink, self)
         self.ink_bar.tool_changed.connect(self._on_tool_changed)
-        self.ink_bar.visible_toggled.connect(lambda _on: self._refresh_ink_views())
+        self.ink_bar.visible_toggled.connect(self._on_ink_visible)
         self.ink_bar.undo_clicked.connect(self.undo_ink)
         self.ink_bar.clear_page_clicked.connect(self.clear_page_ink)
         self.ink_bar.save_clicked.connect(self.save_ink_requested)
+        self.shapes = ShapeController(self)
+        self.shape_bar = ShapeStyleBar(self.shapes, self)
 
         self.bar = OverflowBar()
         self.bar.setObjectName("viewerBar")
@@ -495,9 +553,20 @@ class ViewerWidget(QWidget):
         rl.addWidget(self.next_btn)
         lay.addWidget(row)
 
+        # 図形・文字の設定は、扱っているときだけ 2 行目に出す（1 行目に足すと「≫」の中に隠れるため）
+        self.shape_row = QWidget()
+        sl = QHBoxLayout(self.shape_row)
+        sl.setContentsMargins(10, 0, 10, 4)
+        sl.addWidget(self.shape_bar.box)
+        sl.addStretch(1)
+        self.shape_row.setVisible(False)
+        self.shapes.changed.connect(lambda: self.shape_row.setVisible(self.shapes.active))
+        lay.addWidget(self.shape_row)
+
         self.left = _PageView(Qt.AlignmentFlag.AlignRight, self._ink)
         self.right = _PageView(Qt.AlignmentFlag.AlignLeft, self._ink)
         for v in (self.left, self.right):
+            v.shapes = self.shapes
             v.stroke_done.connect(self._on_stroke_done)
             v.erased.connect(self._on_erased)
         self.stage = _Stage(self.left, self.right, self._ink)        # 綴じ目で 2 ページが接する
@@ -532,6 +601,8 @@ class ViewerWidget(QWidget):
         self._paint_pages()                    # 倍率しだいで高解像度版に切り替える
 
     def _on_mode_changed(self) -> None:
+        self.finish_editing()
+        self.shapes.deselect()
         self.cover_check.setEnabled(self.spread)      # 1 ページ表示では意味がないので無効化
         self._render()
 
@@ -550,8 +621,63 @@ class ViewerWidget(QWidget):
     def set_ink_visible(self, on: bool) -> None:
         self.ink_bar.set_layer_visible(on)
 
-    def ink_marks(self) -> dict[PageRef, tuple[Stroke, ...]]:
-        """線のあるページだけ {PageRef: 線の列}。保存（仕上げタブ）が読む。"""
+    # -- 図形・文字・画像 -----------------------------------------------------------
+    def page_views(self) -> tuple:
+        return self.left, self.right
+
+    def marks_of(self, ref: PageRef) -> list[Mark]:
+        return self._strokes.get(ref, [])
+
+    def set_marks(self, ref: PageRef, marks: list[Mark]) -> None:
+        """そのページの書き込みを差し替える（「元に戻す」で 1 手）。"""
+        lst = self._strokes.setdefault(ref, [])
+        if lst == marks:
+            return
+        before, after = list(lst), list(marks)
+        lst[:] = after
+        self._history.append(("set", ref, before, after))
+        self._redo.clear()
+        self._changed()
+        self.ink_edited.emit()
+
+    def page_width_pt(self, ref: PageRef) -> float:
+        """ページの幅（pt）。描画した画像の幅から求める。まだ無ければ A4 とみなす。"""
+        for cache, dpi in ((self._cache, BASE_DPI), (self._hires, HI_DPI)):
+            img = cache.get(ref)
+            if img is not None and not img.isNull():
+                return img.width() * 72.0 / dpi
+        return 595.0
+
+    def target_view(self):
+        """画像の挿入・貼り付け先: 選んでいる図形のページ。無ければ表示中のページ。"""
+        views = [v for v in (self.right, self.left)
+                 if v.ref is not None and v.has_page() and v.image_rect() is not None]
+        if not self.spread:
+            views = [v for v in views if v is self.right]
+        return next((v for v in views if v.ref == self.shapes.ref), views[-1] if views else None)
+
+    def start_place(self, kind: str) -> None:
+        """kind（図形の種類か "text"）を置く状態にする。"""
+        self.set_tool(SHAPE)
+        if not self.ink_visible:
+            self.set_ink_visible(True)
+        self.shapes.start_place(kind)
+
+    def end_place(self) -> None:
+        self.shapes.stop_place()
+        if self._ink.tool == SHAPE:
+            self.set_tool(NONE)
+
+    def insert_image(self, blob: ImageBlob) -> None:
+        if not self.ink_visible:
+            self.set_ink_visible(True)
+        self.shapes.insert_image(blob)
+
+    def finish_editing(self) -> None:
+        self.shapes.finish_editing()
+
+    def ink_marks(self) -> dict[PageRef, tuple[Mark, ...]]:
+        """書き込みのあるページだけ {PageRef: 線の列}。保存（仕上げタブ）が読む。"""
         return {r: tuple(v) for r, v in self._strokes.items() if v}
 
     def ink_count(self) -> int:
@@ -562,10 +688,12 @@ class ViewerWidget(QWidget):
 
     def export_ink_state(self) -> tuple:
         """書き込みの状態（線・「1つ戻す」の履歴・未保存か）。文書タブを切り替えるときに退避する。"""
+        self.finish_editing()
         return ({r: list(v) for r, v in self._strokes.items()}, list(self._history), self.ink_dirty, list(self._redo))
 
     def import_ink_state(self, state: tuple | None) -> None:
         """export_ink_state の内容に差し替える。None なら空にする。"""
+        self.shapes.cancel()
         strokes, history, dirty, redo = state if state else ({}, [], False, [])
         self._strokes = {r: list(v) for r, v in strokes.items()}
         self._history = list(history)
@@ -576,6 +704,7 @@ class ViewerWidget(QWidget):
 
     def clear_ink(self) -> None:
         """別の文書を開いたときなど、書き込みをすべて捨てる。"""
+        self.shapes.cancel()
         self._strokes.clear()
         self._history.clear()
         self._redo.clear()
@@ -583,10 +712,21 @@ class ViewerWidget(QWidget):
         self._refresh_ink_views()
         self.ink_changed.emit()
 
+    def _on_ink_visible(self, on: bool) -> None:
+        if not on:
+            self.shapes.finish_editing()
+            self.shapes.deselect()
+        self._refresh_ink_views()
+
     def _current_refs(self) -> list[PageRef]:
         return [v.ref for v in (self.left, self.right) if v.ref is not None and v.isVisible()]
 
-    def _on_tool_changed(self, _tool: str) -> None:
+    def _on_tool_changed(self, tool: str) -> None:
+        if tool != SHAPE:
+            self.shapes.stop_place()
+        if tool not in (NONE, SHAPE):                  # ペン・消しゴムに持ち替えたら図形の選択は外す
+            self.shapes.finish_editing()
+            self.shapes.deselect()
         for v in (self.left, self.right):
             v.update_cursor()
         self.stage.refresh_cursor()
@@ -622,7 +762,9 @@ class ViewerWidget(QWidget):
         self.ink_edited.emit()
 
     def undo_ink(self) -> bool:
-        """直前の書き込み（線を足した・消した・ページを消去した）を取り消す。"""
+        """直前の書き込み（線を足した・消した・図形を直した・ページを消去した）を取り消す。"""
+        self.finish_editing()
+        self.shapes.deselect()
         if not self._history:
             return False
         op, ref, *rest = self._history.pop()
@@ -632,6 +774,8 @@ class ViewerWidget(QWidget):
                 lst.remove(rest[0])
         elif op == "erase":
             lst.insert(min(rest[1], len(lst)), rest[0])
+        elif op == "set":
+            lst[:] = rest[0]
         else:                                          # "clear"
             lst[:] = rest[0]
         self._redo.append((op, ref, *rest))
@@ -643,6 +787,7 @@ class ViewerWidget(QWidget):
 
     def redo_ink(self) -> bool:
         """戻した書き込みをやり直す。"""
+        self.shapes.deselect()
         if not self._redo:
             return False
         op, ref, *rest = self._redo.pop()
@@ -652,6 +797,8 @@ class ViewerWidget(QWidget):
         elif op == "erase":
             if rest[0] in lst:
                 lst.remove(rest[0])
+        elif op == "set":
+            lst[:] = rest[1]
         else:                                          # "clear"
             lst.clear()
         self._history.append((op, ref, *rest))
@@ -663,6 +810,8 @@ class ViewerWidget(QWidget):
     def clear_page_ink(self) -> None:
         """今見ているページの書き込みをすべて消す（「1つ戻す」で復活できる）。"""
         did = False
+        self.finish_editing()
+        self.shapes.deselect()
         for ref in self._current_refs():
             lst = self._strokes.get(ref)
             if lst:
@@ -692,6 +841,9 @@ class ViewerWidget(QWidget):
 
     def set_refs(self, refs: Sequence[PageRef], row: int | None = None) -> None:
         """ページ構成を差し替える（編集のたびに呼ばれる）。row を省略すると今のページ位置を保つ。"""
+        self.finish_editing()
+        if self.shapes.ref is not None and self.shapes.ref not in refs:
+            self.shapes.deselect()
         self._refs = list(refs)
         keep = set(self._refs)
         for k in [k for k in self._cache if k not in keep]:
@@ -731,6 +883,8 @@ class ViewerWidget(QWidget):
     def step(self, delta: int) -> None:
         if not self._refs:
             return
+        self.finish_editing()
+        self.shapes.deselect()
         s = max(0, min(self._spread_count() - 1, self._spread_index(self._row) + delta))
         rows = [p for p in self._pages_of(s) if p is not None]
         if rows:
@@ -741,11 +895,51 @@ class ViewerWidget(QWidget):
     def go(self, row: int) -> None:
         if not self._refs:
             return
+        self.finish_editing()
+        self.shapes.deselect()
         self._row = max(0, min(len(self._refs) - 1, row))
         self._render()
         self.stage.snap_topleft()
 
+    def event(self, e) -> bool:
+        # 図形を選んでいる間は、Delete などをウィンドウのショートカット（ページ削除・回転）に渡さない
+        if e.type() == QEvent.Type.ShortcutOverride and not self.shapes.editing and self._shape_key(e, run=False):
+            e.accept()
+            return True
+        return super().event(e)
+
+    def _shape_key(self, e: QKeyEvent, run: bool = True) -> bool:
+        """図形の操作に使うキーなら True（run=True なら実行する）。"""
+        k = e.key()
+        ctrl = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if ctrl and k == Qt.Key.Key_V:
+            if not self.shapes.can_paste():
+                return False
+            if run:
+                self.shapes.paste()
+            return True
+        if self.shapes.selected() is None:
+            return False
+        if k in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            action = self.shapes.delete
+        elif ctrl and k == Qt.Key.Key_C:
+            action = self.shapes.copy
+        elif k in _PAN_KEYS:
+            step = 0.02 if shift else 0.002
+            dx, dy = _PAN_KEYS[k]
+            action = lambda: self.shapes.nudge(-dx / 80 * step, -dy / 80 * step)      # noqa: E731
+        elif k == Qt.Key.Key_Escape:
+            action = self.shapes.deselect
+        else:
+            return False
+        if run:
+            action()
+        return True
+
     def keyPressEvent(self, e: QKeyEvent) -> None:
+        if self.shapes.editing or self._shape_key(e):
+            return
         k = e.key()
         zoomed = self.stage.zoom > 1.0
         if k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
@@ -767,6 +961,7 @@ class ViewerWidget(QWidget):
             self.go(len(self._refs) - 1)
         elif k == Qt.Key.Key_Escape:
             if self._ink.tool != NONE:
+                self.shapes.stop_place()
                 self.set_tool(NONE)                    # 書き込み中の Esc は、まず閲覧に戻る
             else:
                 self.exit_requested.emit()
@@ -879,6 +1074,7 @@ class ViewerWidget(QWidget):
             ref = self._refs[row] if row is not None else None
             view.set_page(ref, self._strokes.setdefault(ref, []) if ref is not None else [])
         self.stage.relayout()                  # 左側の出し入れ・画像の大きさで、移動できる範囲が変わる
+        self.shapes.pages_loaded()
         here = sum(len(v.strokes) for v in (self.left, self.right) if v.isVisible())
         self.ink_bar.set_counts(here, self.ink_count())
 
