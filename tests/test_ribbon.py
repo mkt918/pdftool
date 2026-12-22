@@ -198,3 +198,10 @@ def test_saved_layout_is_upgraded_once(win: MainWindow):
     lay["tabs"][1]["groups"].pop(0)                      # 利用者が「挿入」を外したら、次は足し直さない
     save_layout(win.settings, lay)
     assert load_layout(win.settings, known) == lay
+
+
+def test_window_min_width_fits_ribbon(win):
+    """リボンの全ボタンが収まる幅より窓を狭くできない（狭いとボタンの文字が「…」に切れたり重なる）。"""
+    need = max(win.ribbon.pages.widget(i).minimumSizeHint().width() for i in range(win.ribbon.pages.count()))
+    screen = win.screen().availableGeometry().width()
+    assert win.minimumWidth() >= min(need, screen)
