@@ -9,7 +9,7 @@ from PySide6.QtCore import QSettings
 
 from conftest import make_blank_pdf
 from pdftool.ui.main_window import MainWindow
-from pdftool.ui.ribbon import DEFAULT_LAYOUT, SETTINGS_KEY, default_layout, load_layout, sanitize_layout
+from pdftool.ui.ribbon import DEFAULT_LAYOUT, SETTINGS_KEY, default_layout, load_layout, sanitize_layout, save_layout
 from pdftool.ui.ribbon_editor import RibbonEditorDialog
 
 
@@ -20,8 +20,8 @@ def test_default_layout_uses_only_registered_commands(win: MainWindow):
 
 
 def test_ribbon_shows_tabs_and_buttons(win: MainWindow):
-    assert win.ribbon.tab_titles() == ["ホーム", "ページ編集", "書き足し", "書き出し", "マイタブ"]
-    assert {"open", "save", "rot_l", "select_none"} <= set(win.ribbon.button_ids(0))
+    assert win.ribbon.tab_titles() == ["ホーム", "ページ編集", "書き足し", "マイタブ"]
+    assert {"open", "save", "rot_l", "select_none", "panel_export", "panel_compress", "panel_batch"} <= set(win.ribbon.button_ids(0))
     assert win.ribbon.quick_ids() == ["save", "undo", "redo", "viewer", "side", "ribbon_customize"]
     assert "表示" not in win.ribbon.tab_titles()                 # 表示まわりは上の常時表示の行にある
 
@@ -99,13 +99,13 @@ def test_editor_add_move_remove_rename_and_apply(win: MainWindow):
 
 def test_editor_remove_and_reset(win: MainWindow):
     dlg = RibbonEditorDialog(win.commands, win.ribbon.layout_data, win)
-    dlg.select_node(dlg.find_node("tab", "書き出し"))
+    dlg.select_node(dlg.find_node("tab", "ページ編集"))
     dlg.remove_selected()
-    assert "書き出し" not in [t["title"] for t in dlg.result_layout()["tabs"]]
+    assert "ページ編集" not in [t["title"] for t in dlg.result_layout()["tabs"]]
     dlg.reset_to_default()
     assert dlg.result_layout() == sanitize_layout(default_layout(), set(win.commands.ids()))
     win.apply_ribbon_layout(None)
-    assert win.ribbon.tab_titles() == ["ホーム", "ページ編集", "書き足し", "書き出し", "マイタブ"]
+    assert win.ribbon.tab_titles() == ["ホーム", "ページ編集", "書き足し", "マイタブ"]
     assert win.settings.value(SETTINGS_KEY, "") == ""
 
 
@@ -177,3 +177,24 @@ def test_right_panel_has_no_tab_headings_and_shows_only_the_chosen_item(win: Mai
     win.side_close_btn.click()
     assert not win.side_panel.isVisible() and not win.act_side.isChecked()
     assert isinstance(win.side_close_btn, QToolButton)
+
+
+def test_saved_layout_is_upgraded_once(win: MainWindow):
+    """v0.7 までに編集して保存した並びにも、書き出しの移動と「挿入」を一度だけ反映する。"""
+    known = set(win.commands.ids())
+    old = {"quick": ["save"], "tabs": [
+        {"title": "ホーム", "groups": [{"title": "ファイル", "items": ["open"]}]},
+        {"title": "書き足し", "groups": [{"title": "追加する", "items": ["stamp_number"]}]},
+        {"title": "書き出し", "groups": [{"title": "画像", "items": ["panel_export"]},
+                                       {"title": "軽くする", "items": ["panel_compress"]}]},
+        {"title": "マイタブ", "groups": [{"title": "お気に入り項目", "items": ["rot_l"]}]},
+    ]}
+    win.settings.setValue(SETTINGS_KEY, json.dumps(old, ensure_ascii=False))
+    win.settings.remove("ribbon_layout_rev")
+    lay = load_layout(win.settings, known)
+    assert [t["title"] for t in lay["tabs"]] == ["ホーム", "書き足し", "マイタブ"]
+    assert lay["tabs"][0]["groups"][-1] == {"title": "書き出し", "items": ["panel_export", "panel_compress"]}
+    assert lay["tabs"][1]["groups"][0]["items"] == ["ins_text", "ins_shape", "ins_image"]
+    lay["tabs"][1]["groups"].pop(0)                      # 利用者が「挿入」を外したら、次は足し直さない
+    save_layout(win.settings, lay)
+    assert load_layout(win.settings, known) == lay

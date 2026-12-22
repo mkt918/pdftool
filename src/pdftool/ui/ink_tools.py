@@ -27,7 +27,8 @@ from pdftool.ui.widgets import OverflowBar
 
 NONE = "none"          # 閲覧のみ（書き込まない）
 ERASER = "eraser"
-TOOLS = (NONE, PEN, MARKER, ERASER)
+SHAPE = "shape"        # 図形・文字を置いている間（バーにボタンは無い。リボンの「挿入」から入る）
+TOOLS = (NONE, PEN, MARKER, ERASER, SHAPE)
 TOOL_LABELS = {NONE: "閲覧", PEN: "ペン", MARKER: "蛍光ペン", ERASER: "消しゴム"}
 TOOL_KEYS = {NONE: "", PEN: "P", MARKER: "M", ERASER: "E"}
 
@@ -150,7 +151,7 @@ class InkToolBar(QObject):
         self.tool_buttons: dict[str, QPushButton] = {}
         group = QButtonGroup(self)
         group.setExclusive(True)
-        for tool in TOOLS:
+        for tool in (NONE, PEN, MARKER, ERASER):
             b = QPushButton()
             b.setText(TOOL_LABELS[tool])
             b.setCheckable(True)
@@ -226,7 +227,11 @@ class InkToolBar(QObject):
         if tool not in TOOLS:
             return
         self.state.tool = tool
-        self.tool_buttons[tool].setChecked(True)
+        group = self.tool_buttons[NONE].group()
+        group.setExclusive(False)
+        for key, b in self.tool_buttons.items():
+            b.setChecked(key == tool)
+        group.setExclusive(True)
         if tool in (PEN, MARKER) and not self.state.visible:
             self.set_layer_visible(True)         # 隠れたまま描くと何も見えないので、自動で表示に戻す
         self.refresh()

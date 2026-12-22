@@ -337,9 +337,9 @@ class FinishPanel(PanelBase):
         return self.rd_box
 
     def _build_ink(self) -> QGroupBox:
-        self.ink_box = self._checkable_box("書き込み（ペン・蛍光ペン）を含める", False)
+        self.ink_box = self._checkable_box("書き込み（ペン・図形・文字・画像）を含める", False)
         v = QVBoxLayout(self.ink_box)
-        note = QLabel("ビューアで書き込んだ線を、ベクターのまま PDF に重ねます。下の文字は残ります"
+        note = QLabel("ビューアで書き込んだ線・図形・文字・画像を PDF に重ねます。下の文字は残ります"
                       "（蛍光ペンは文字が読めるように乗算で重ねます）。\n"
                       "保存した PDF では線が内容の一部になり、あとから消しゴムで消せません。原本は変わりません。"
                       "保存しない書き込みは、文書を閉じると消えます。")
@@ -478,7 +478,7 @@ class FinishPanel(PanelBase):
             return {}
         inks = self._current_inks()
         if not inks:
-            raise ValueError("書き込みがありません（ビューアでペン・蛍光ペンを使って書き込んでください）")
+            raise ValueError("書き込みがありません（ビューアのペン・蛍光ペンか、リボンの「挿入」で書き込んでください）")
         return inks
 
     def _settings(self):
@@ -574,9 +574,9 @@ class FinishPanel(PanelBase):
         viewer = getattr(self.window_, "viewer", None)
         total = viewer.ink_count() if viewer else 0
         used = sum(len(v) for v in inks.values())
-        itext = (f"{len(inks)} ページ・{used} 本の線を書き込み済み" if inks else "書き込みはありません")
+        itext = (f"{len(inks)} ページ・{used} 個の書き込みがあります" if inks else "書き込みはありません")
         if total > used:
-            itext += f"（回転・トリミング・削除で外れた書き込みが {total - used} 本あります）"
+            itext += f"（回転・トリミング・削除で外れた書き込みが {total - used} 個あります）"
         self.ink_label.setText(itext)
 
     def _set_running_ui(self, running: bool) -> None:
@@ -589,6 +589,7 @@ class FinishPanel(PanelBase):
         pl = self.window_.page_list
         if not pl:
             return
+        self.window_.viewer.finish_editing()
         try:
             stamps, impose, marks, inks = self._settings()
         except ValueError as e:
@@ -625,6 +626,7 @@ class FinishPanel(PanelBase):
         pl = self.window_.page_list
         if not pl:
             return
+        self.window_.viewer.finish_editing()
         try:
             stamps, impose, marks, inks = self._settings()
         except ValueError as e:

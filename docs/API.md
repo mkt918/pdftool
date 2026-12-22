@@ -893,3 +893,34 @@ describe_position(at, page_count) -> str
   `PageEditPanel.show_section(key)` の key は insert / split / halve / blank / trim / number / watermark / label / redact / ink / impose
   と、まとめて出す ops_all / finish_all。保存のボタン（プレビュー・新しい PDF として保存・キャンセル）は書き足し系の項目のときだけ出る。
 - リボンの命令: 分割まわりは `halve`（ページを分ける）・`split`（分割）に統合し、`blank`（白紙を探す）・`trim`（トリミング）を追加した。
+
+---
+
+## v0.8（2026-12-22）: 図形・文字・画像の書き込み
+
+設計は [PLAN_v0.8.md](PLAN_v0.8.md)。
+
+### core/shapes.py
+
+```python
+RECT, ROUND, ELLIPSE, TRIANGLE, LINE, ARROW, IMAGE
+ImageBlob(key, data, width, height, jpeg)          # 同じ key は PDF 内で 1 つを共有
+Shape(kind, box, line, line_width, fill, text, text_color, text_size, align, valign, image)
+Mark = Stroke | Shape
+load_image_blob(path | PIL.Image) -> ImageBlob
+render_text(shape, box_w_pt, box_h_pt, page_w_pt, px_per_pt=4.0) -> PIL.Image
+text_height(shape, box_w_pt, page_w_pt) -> float
+hit_test(shape, x, y, aspect=1.0, tol=0.008) -> bool
+draw_marks(writer, page, marks)
+```
+
+`box` はページに対する割合、`line_width` と `text_size` はページ幅に対する割合。
+`prepare_pages` / `write_pages` の `inks` は `dict[int, Sequence[Mark]]` になった（引数名は同じ）。
+
+### UI
+
+- `ui/shape_tools.py`: `ShapeController`（置く・選択・ドラッグ・文字入力・コピー/貼り付け）と `ShapeStyleBar`。
+- `ViewerWidget`: `start_place(kind | "text")` / `insert_image(blob)` / `set_marks(ref, marks)`（履歴に 1 手）/
+  `finish_editing()`。保存・タブ切替の前に `finish_editing()` を呼ぶ。
+- `MainWindow.save_dialog` は書き込みも含めて保存する。
+- リボン: `ins_text` / `ins_shape` / `ins_image`。保存済みの並びは `upgrade_layout()` が一度だけ直す（設定 `ribbon_layout_rev`）。
