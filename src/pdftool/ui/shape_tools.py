@@ -13,7 +13,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, replace
 
 from PIL import Image
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QMimeData, QObject, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFocusEvent,
@@ -34,7 +34,7 @@ from pdftool.core import shapes as S
 from pdftool.core.document import PdfError
 from pdftool.core.shapes import Color, ImageBlob, Shape
 
-MIME_SHAPE = "application/x-relier-shape"
+CLIP_MARK = "relier-shape"       # 図形をコピーしたことを示す文字（中身はアプリ内に持つ）
 TEXT = "text"                     # 置く道具としての「文字」（実体は枠線も塗りも無い四角）
 HANDLE = 8                        # つまみの大きさ（px）
 DRAG_MIN = 5                      # これより短いドラッグはクリック扱い（標準の大きさで置く）
@@ -438,22 +438,25 @@ class ShapeController(QObject):
         if sh is None:
             return False
         self._clip = sh
-        mime = QMimeData()
-        mime.setData(MIME_SHAPE, QByteArray(b"1"))
-        QGuiApplication.clipboard().setMimeData(mime)
+        # QMimeData を Python 側で作って渡すと、終了時に異常終了することがあるので文字で印を置く
+        QGuiApplication.clipboard().setText(CLIP_MARK)
         return True
 
     _clip: Shape | None = None
 
+    def _own_shape_on_clipboard(self) -> bool:
+        return self._clip is not None and QGuiApplication.clipboard().text() == CLIP_MARK
+
     def can_paste(self) -> bool:
+        if self._own_shape_on_clipboard():
+            return True
         mime = QGuiApplication.clipboard().mimeData()
-        return mime is not None and (mime.hasFormat(MIME_SHAPE) and self._clip is not None or mime.hasImage())
+        return mime is not None and mime.hasImage()
 
     def paste(self) -> bool:
         if not self.can_paste():
             return False
-        mime = QGuiApplication.clipboard().mimeData()
-        if mime.hasFormat(MIME_SHAPE):
+        if self._own_shape_on_clipboard():
             view = self.viewer.target_view()
             if view is None:
                 return False
