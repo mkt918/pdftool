@@ -391,6 +391,7 @@ class MainWindow(QMainWindow):
         self.ribbon.set_collapsed(self.settings.value(COLLAPSED_KEY, "false") in (True, "true", "1"))
         self.ribbon.collapsed_changed.connect(lambda on: self.settings.setValue(COLLAPSED_KEY, "true" if on else "false"))
         self.setMenuWidget(self.ribbon)
+        self._sync_min_width()
 
     def _open_panel(self, panel: QWidget | None, title: str = "") -> None:
         """右の機能パネルを出して、その panel だけを見せる（タブの見出しは無い）。"""
@@ -457,6 +458,16 @@ class MainWindow(QMainWindow):
             layout = sanitize_layout(layout, set(self.commands.ids())) or default_layout()
             save_layout(self.settings, layout)
         self.ribbon.set_layout(layout)
+        self._sync_min_width()
+
+    def _sync_min_width(self) -> None:
+        """リボンの全ボタンが収まる幅より窓を狭くさせない。
+        setMenuWidget のリボンは窓の最小幅に効かず、狭めるとボタンの文字が「…」に切れたり重なったりするため。"""
+        need = self.ribbon.pages.currentWidget().minimumSizeHint().width() if self.ribbon.pages.count() else 0
+        widest = max((self.ribbon.pages.widget(i).minimumSizeHint().width() for i in range(self.ribbon.pages.count())), default=0)
+        need = max(need, widest, self.ribbon.minimumSizeHint().width()) + 16
+        screen = self.screen().availableGeometry().width() if self.screen() else need
+        self.setMinimumWidth(min(need, screen))
 
     def _sync_toggles(self) -> None:
         """リボンのトグルボタンの ON/OFF を、いま右パネルに出ているものに合わせる（パネルを隠していれば全部 OFF）。"""
@@ -1351,6 +1362,10 @@ class MainWindow(QMainWindow):
         e.setDropAction(Qt.DropAction.CopyAction)     # Move を返すと元ファイルが消される
         e.accept()
         self._on_drop_event(paths, None)
+
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        self._sync_min_width()       # スタイル適用後でないとボタンの実寸が出ないので、表示時にも測り直す
 
     def closeEvent(self, e: QCloseEvent) -> None:
         if getattr(self, "_force_quit", False):      # 更新による再起動（確認は済み）

@@ -148,7 +148,18 @@ def _translate_error(err: pdfium.PdfiumError, path: Path) -> PdfError:
     if code == _ERR_SUCCESS:
         # pdfium はページ 0 枚の PDF を「Success」コード付きの失敗として返す
         return PdfEmptyError(f"ページが無い PDF です: {path.name}", path)
+    # 新しい pdfium はページ 0 枚の PDF を「形式エラー」で返すため、pypdf で 0 ページか確かめる
+    if _is_zero_page_pdf(path):
+        return PdfEmptyError(f"ページが無い PDF です: {path.name}", path)
     return PdfBrokenError(f"PDF として読み取れません（破損の可能性）: {path.name}", path)
+
+
+def _is_zero_page_pdf(path: Path) -> bool:
+    try:
+        from pypdf import PdfReader
+        return len(PdfReader(str(path)).pages) == 0
+    except Exception:
+        return False
 
 
 class PdfDocument:
