@@ -58,33 +58,31 @@ pyz = PYZ(a.pure)
 # 表示させる。コマは assets/splash_frames.png（scripts/make_splash.py で作る）を切り分けて Tcl に埋め込み、
 # 展開中も回る Tcl のタイマーで順に出す。閉じるのは pdftool/__main__.py（pyi_splash.close）。
 # ビルドする Python に tkinter と Pillow が要る。
-_SPLASH_INTRO = 45      # 最初の 1 回だけ出すコマ数（make_splash.py の INTRO と同じ）。残りを繰り返す
-
-
 def _splash_animation():
     sheet = Image.open('assets/splash_frames.png').convert('RGB')
-    w, h = 480, 240
+    w, h = 640, 360      # scripts/make_splash.py の W, H と同じ
     frames = []
     for top in range(0, sheet.height, h):
         buf = io.BytesIO()
         sheet.crop((0, top, w, top + h)).save(buf, 'PNG')
         frames.append(base64.b64encode(buf.getvalue()).decode('ascii'))
-    loop = len(frames) - _SPLASH_INTRO
     return r'''
 set _frames {%s}
 set _started [clock milliseconds]
-.root.canvas create image 240 120 -tag anim
+set _shown -1
+image create photo _anim
+.root.canvas create image 320 180 -image _anim
 proc _animate {} {
-    global _frames _started
-    set n [expr {([clock milliseconds] - $_started) / 33}]
-    if {$n >= %d} { set n [expr {%d + ($n - %d) %% %d}] }
-    set name _frame$n
-    if {$name ni [image names]} { image create photo $name -data [lindex $_frames $n] }
-    .root.canvas itemconfigure anim -image $name
-    after 33 _animate
+    global _frames _started _shown
+    set n [expr {(([clock milliseconds] - $_started) / 33) %% %d}]
+    if {$n != $_shown} {
+        _anim configure -data [lindex $_frames $n]
+        set _shown $n
+    }
+    after 15 _animate
 }
 _animate
-''' % (' '.join(frames), len(frames), _SPLASH_INTRO, _SPLASH_INTRO, loop)
+''' % (' '.join(frames), len(frames))
 
 
 class _AnimatedSplash(Splash):
