@@ -51,10 +51,46 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
+# 起動中の画面。1 ファイル版は展開が終わるまで Python が動かないので、PyInstaller の起動役(bootloader)に
+# 表示させる。バーの動きと経過秒数は、展開中も回る Tcl のタイマーで描く。
+# 閉じるのは pdftool/__main__.py（pyi_splash.close）。ビルドする Python に tkinter が要る。
+_SPLASH_ANIMATION = r'''
+set _started [clock milliseconds]
+set _bar_x 0
+.root.canvas create rectangle 60 190 420 196 -fill "#e5e7eb" -outline ""
+.root.canvas create rectangle 60 190 60 196 -fill "#2563eb" -outline "" -tag bar
+.root.canvas create text 240 215 -fill "#6b7280" -anchor center -tag elapsed
+proc _animate {} {
+    global _started _bar_x
+    set _bar_x [expr {($_bar_x + 5) % 450}]
+    set left [expr {max(60, 60 + $_bar_x - 90)}]
+    set right [expr {min(420, 60 + $_bar_x)}]
+    .root.canvas coords bar $left 190 [expr {max($left, $right)}] 196
+    .root.canvas itemconfigure elapsed -text "[expr {([clock milliseconds] - $_started) / 1000}] \u79d2"
+    after 30 _animate
+}
+_animate
+'''
+
+
+class _AnimatedSplash(Splash):
+    def generate_script(self):
+        return super().generate_script() + "\n" + _SPLASH_ANIMATION
+
+
+splash = _AnimatedSplash(
+    'assets/splash.png',
+    binaries=a.binaries,
+    datas=a.datas,
+    always_on_top=False,     # ほかの窓の操作を邪魔しない
+)
+
 # 出力: dist/Relier-onefile.exe（Release の添付名。v0.3.3 以前が探す PDFUtility.exe とは別名にする）
 exe = EXE(
     pyz,
     a.scripts,
+    splash,
+    splash.binaries,
     a.binaries,
     a.datas,
     [],
