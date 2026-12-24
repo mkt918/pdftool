@@ -124,3 +124,10 @@ def test_export_refs_applies_crop(image_pdf: Path):
     a, b = (Image.open(f).size for f in r.files)
     assert a == pytest.approx((144, 192), abs=2)            # 288x384 の左右25%・下50%を切る
     assert b == pytest.approx((192, 144), abs=2)            # 90度回すと縦横が入れ替わる
+
+
+def test_export_same_page_twice_does_not_overwrite(image_pdf: Path):
+    """保存を並行にしても、同じ名前のページは _2 になる。"""
+    result = export_pages(image_pdf, [0, 0, 0], options=ExportOptions(dpi=72))
+    assert len({p.name for p in result.files}) == 3
+    assert all(p.is_file() for p in result.files)
