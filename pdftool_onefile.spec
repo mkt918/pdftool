@@ -10,8 +10,11 @@
 #   .venv\Scripts\pyinstaller --noconfirm pdftool_onefile.spec
 # pypdfium2 / pypdfium2_raw は pyinstaller-hooks-contrib に同梱フックがあるが、
 # collect_all を明示しておくことでバージョン差異があっても安定して拾えるようにしている。
+import base64
+import io
 from pathlib import Path
 
+from PIL import Image
 from PyInstaller.utils.hooks import collect_all
 
 datas = []
@@ -52,30 +55,41 @@ a = Analysis(
 pyz = PYZ(a.pure)
 
 # 起動中の画面。1 ファイル版は展開が終わるまで Python が動かないので、PyInstaller の起動役(bootloader)に
-# 表示させる。バーの動きと経過秒数は、展開中も回る Tcl のタイマーで描く。
-# 閉じるのは pdftool/__main__.py（pyi_splash.close）。ビルドする Python に tkinter が要る。
-_SPLASH_ANIMATION = r'''
+# 表示させる。コマは assets/splash_frames.png（scripts/make_splash.py で作る）を切り分けて Tcl に埋め込み、
+# 展開中も回る Tcl のタイマーで順に出す。閉じるのは pdftool/__main__.py（pyi_splash.close）。
+# ビルドする Python に tkinter と Pillow が要る。
+_SPLASH_INTRO = 45      # 最初の 1 回だけ出すコマ数（make_splash.py の INTRO と同じ）。残りを繰り返す
+
+
+def _splash_animation():
+    sheet = Image.open('assets/splash_frames.png').convert('RGB')
+    w, h = 480, 240
+    frames = []
+    for top in range(0, sheet.height, h):
+        buf = io.BytesIO()
+        sheet.crop((0, top, w, top + h)).save(buf, 'PNG')
+        frames.append(base64.b64encode(buf.getvalue()).decode('ascii'))
+    loop = len(frames) - _SPLASH_INTRO
+    return r'''
+set _frames {%s}
 set _started [clock milliseconds]
-set _bar_x 0
-.root.canvas create rectangle 60 190 420 196 -fill "#e5e7eb" -outline ""
-.root.canvas create rectangle 60 190 60 196 -fill "#2563eb" -outline "" -tag bar
-.root.canvas create text 240 215 -fill "#6b7280" -anchor center -tag elapsed
+.root.canvas create image 240 120 -tag anim
 proc _animate {} {
-    global _started _bar_x
-    set _bar_x [expr {($_bar_x + 5) % 450}]
-    set left [expr {max(60, 60 + $_bar_x - 90)}]
-    set right [expr {min(420, 60 + $_bar_x)}]
-    .root.canvas coords bar $left 190 [expr {max($left, $right)}] 196
-    .root.canvas itemconfigure elapsed -text "[expr {([clock milliseconds] - $_started) / 1000}] \u79d2"
-    after 30 _animate
+    global _frames _started
+    set n [expr {([clock milliseconds] - $_started) / 33}]
+    if {$n >= %d} { set n [expr {%d + ($n - %d) %% %d}] }
+    set name _frame$n
+    if {$name ni [image names]} { image create photo $name -data [lindex $_frames $n] }
+    .root.canvas itemconfigure anim -image $name
+    after 33 _animate
 }
 _animate
-'''
+''' % (' '.join(frames), len(frames), _SPLASH_INTRO, _SPLASH_INTRO, loop)
 
 
 class _AnimatedSplash(Splash):
     def generate_script(self):
-        return super().generate_script() + "\n" + _SPLASH_ANIMATION
+        return super().generate_script() + "\n" + _splash_animation()
 
 
 splash = _AnimatedSplash(
