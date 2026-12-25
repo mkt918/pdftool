@@ -103,7 +103,7 @@ Releases の **Assets** にある `Relier.zip`（約97MB）を選んでくださ
 起動のたびに中身を展開するので遅く（数秒）、自動更新もできません（「更新」ボタンを押すとリリースページを開きます）。
 ふだん使いはフォルダ版を勧めます。作り直すときは `.venv\Scripts\pyinstaller --noconfirm pdftool_onefile.spec`。
 同梱の Ghostscript (AGPL) のソースは <https://ghostscript.com/releases/> にあり、このリポジトリのソースと合わせて入手できます。
-新しい版は GitHub Actions で出します。Actions タブの「リリース」→ Run workflow で版番号（例 `0.5.1`）と更新内容を入れると、Windows のクラウド環境でテスト・ビルド（フォルダ版と1ファイル版）・版番号のコミットとタグ付け・Release 公開まで行います（`gh workflow run release.yml -f version=0.5.1 -f notes="..."` でも可。手順は `.github/workflows/release.yml` の冒頭）。PC で出す場合は従来どおり `release.bat 0.2.0 "更新内容"`（テスト・ビルド・タグ付け・Release 公開まで自動）。
+新しい版は GitHub Actions で出します。Actions タブの「リリース」→ Run workflow で版番号（公開日の `YY.MM.DD`。例 `26.12.25`、同じ日の2回目は `26.12.25.2`）と更新内容を入れると、Windows のクラウド環境でテスト・ビルド（フォルダ版と1ファイル版）・版番号のコミットとタグ付け・Release 公開まで行います（`gh workflow run release.yml -f version=26.12.25 -f notes="..."` でも可。手順は `.github/workflows/release.yml` の冒頭）。PC で出す場合は従来どおり `release.bat 26.12.25 "更新内容"`（テスト・ビルド・タグ付け・Release 公開まで自動）。
 
 ---
 
