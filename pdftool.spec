@@ -33,6 +33,10 @@ if _vendor_gs.is_dir():
             datas.append((str(_f), str(_f.relative_to(_vendor_gs.parent).parent)))
 
 
+# アプリのアイコン（scripts/make_icon.py で作る）。窓のアイコン用に同梱もする
+datas.append(('assets/relier.png', 'assets'))
+
+
 a = Analysis(
     ['src/pdftool/__main__.py'],
     pathex=['src'],
@@ -57,6 +61,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name='Relier',
+    icon='assets/relier.ico',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

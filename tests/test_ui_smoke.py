@@ -871,3 +871,9 @@ def test_quick_shift_clicks_do_not_open_the_viewer(win: MainWindow, tmp_path: Pa
     _click(v, 5, Qt.KeyboardModifier.ShiftModifier, double=True)       # 素早い Shift+クリックは「ダブルクリック」ではない
     assert not win.act_viewer.isChecked()
     assert v.selected_rows() == [1, 2, 3, 4, 5]
+
+
+def test_window_title_shows_version(win: MainWindow):
+    from pdftool import __version__
+
+    assert f"v{__version__}" in win.windowTitle()

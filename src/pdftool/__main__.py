@@ -32,6 +32,12 @@ def _splash_progress(percent: int) -> None:
         pass
 
 
+def _icon_path() -> Path:
+    """アプリのアイコン。exe では展開先、ソース実行ではリポジトリの assets/。"""
+    base = getattr(sys, "_MEIPASS", None) or Path(__file__).resolve().parents[2]
+    return Path(base) / "assets" / "relier.png"
+
+
 def _close_splash() -> None:
     """1 ファイル版の起動中画面（pdftool_onefile.spec の Splash）を閉じる。それ以外では何もしない。"""
     try:
@@ -75,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     if _cancel_requested():
         return 0
     _splash_progress(92)
+    from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
 
     from pdftool.core.images import is_image
@@ -82,6 +89,7 @@ def main(argv: list[str] | None = None) -> int:
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("pdftool")
+    app.setWindowIcon(QIcon(str(_icon_path())))
     from pdftool.ui.theme import apply_theme
 
     apply_theme(app)
