@@ -1,6 +1,6 @@
 """新しい版を作って GitHub Releases に公開する（アプリはこれを見て自動更新する）。
 
-使い方: release.bat 0.2.0 ["更新内容のメモ"]
+使い方: release.bat 26.12.25 ["更新内容のメモ"]
   1. src/pdftool/__init__.py の __version__ を書き換える
   2. テスト → exe ビルド（pdftool.spec）
   3. コミット・タグ・push
@@ -41,8 +41,8 @@ def make_zip(app_dir: Path, dest: Path) -> None:
 
 
 def main() -> int:
-    if len(sys.argv) < 2 or not re.fullmatch(r"\d+\.\d+\.\d+", sys.argv[1]):
-        print("使い方: release.bat 0.2.0 [メモ]")
+    if len(sys.argv) < 2 or not re.fullmatch(r"\d{2}\.\d{2}\.\d{2}(-\d+)?", sys.argv[1]):
+        print("使い方: release.bat 26.12.25 [メモ]")
         return 1
     ver = sys.argv[1]
     notes = sys.argv[2] if len(sys.argv) > 2 else f"v{ver}"

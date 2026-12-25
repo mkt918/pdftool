@@ -1,7 +1,7 @@
 """GitHub Actions（.github/workflows/release.yml）から使うリリース用の小道具。
 
 PC の release.py と同じ成果物を作る（自動更新が見る資産名 Relier.zip と、v0.6.1 以前向けの旧名 PDFUtility.zip を同じ中身で作る）。
-  bump VER        : 版番号の形と、今の版より新しいことを確かめて __init__.py を書き換える
+  bump VER        : 版番号の形（公開日の YY.MM.DD。同じ日の2回目からは -2 を足す）と、今の版より新しいことを確かめて __init__.py を書き換える
   package         : dist のアプリのフォルダを Relier.zip にまとめ（旧名の同一コピーも作る）、1 ファイル版の exe があるか確かめる
   notes VER IN OUT: 更新内容（IN）に、前の版からの変更の一覧（マージした PR とコミット）と
                     「ダウンロード」の案内を足して Release の本文（OUT）を作る
@@ -23,7 +23,8 @@ from pdftool.utils.updater import ASSET_NAME, LEGACY_ASSET_NAME, ONEFILE_ASSET_N
 
 ONEFILE = "Relier-onefile.exe"     # pdftool_onefile.spec の出力名
 REPO_URL = "https://github.com/mkt918/pdftool"
-_VERSION_COMMIT = re.compile(r"v\d+\.\d+\.\d+")
+VERSION_FORM = re.compile(r"\d{2}\.(0[1-9]|1[0-2])\.(0[1-9]|[12]\d|3[01])(-([2-9]|[1-9]\d+))?")    # 例 26.12.25、同じ日の2回目は 26.12.25-2
+_VERSION_COMMIT = re.compile(r"v\d+\.\d+\.\d+(-\d+)?")      # 以前の 0.x.y の版コミットも含む
 _PR_SUFFIX = re.compile(r"\s*\(#(\d+)\)$")
 _PR_MERGE = re.compile(r"Merge pull request #(\d+)")
 
@@ -36,8 +37,8 @@ def current_version() -> str:
 
 
 def bump(ver: str) -> None:
-    if not re.fullmatch(r"\d+\.\d+\.\d+", ver):
-        raise SystemExit(f"版番号は 0.5.1 の形で指定してください: {ver!r}")
+    if not VERSION_FORM.fullmatch(ver):
+        raise SystemExit(f"版番号は公開日の 26.12.25 の形（同じ日の2回目からは 26.12.25-2）で指定してください: {ver!r}")
     cur = current_version()
     if parse_version(ver) <= parse_version(cur):
         raise SystemExit(f"版番号 {ver} は今の版 {cur} より新しくありません")

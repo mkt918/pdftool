@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pdftool import __version__
 from pdftool.core.compress import format_size
 from pdftool.core.document import PdfDocument, PdfEncryptedError, PdfError
 from pdftool.core.images import convert_images, is_image
@@ -77,7 +78,7 @@ from pdftool.utils import updater
 from pdftool.utils.gs_locator import find_ghostscript, ghostscript_version
 from pdftool.utils.worker import ThumbnailWorker, Worker, pil_to_qimage
 
-APP_TITLE = "Relier"
+APP_TITLE = f"Relier v{__version__}"      # 上部のタイトルバーに版番号を常に出す
 
 
 def _render_ref_image(ref, password: str | None, dpi: int = 110) -> QImage:

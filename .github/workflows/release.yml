@@ -1,7 +1,7 @@
 # 新しい版を GitHub 上で作って Releases に公開する（PC の release.bat と同じ成果物）。
 #
-# 使い方: Actions タブ →「リリース」→ Run workflow で、版番号（例 0.5.1）と更新内容を入れて実行する。
-#   gh からなら: gh workflow run release.yml -f version=0.5.1 -f notes="$(cat notes.md)"
+# 使い方: Actions タブ →「リリース」→ Run workflow で、版番号（公開日。例 26.12.25、同じ日の2回目は 26.12.25-2）と更新内容を入れて実行する。
+#   gh からなら: gh workflow run release.yml -f version=26.12.25 -f notes="$(cat notes.md)"
 #   （画面の入力欄は 1 行だけ。改行は \n と書けば改行になる。gh からなら複数行のまま渡せる）
 # Release の本文 = 入力した更新内容（利用者向けの要約）+ 前の版からマージした PR とコミットの一覧（自動）
 #                  + ダウンロードの案内（zip 版と 1 ファイル版の違い。自動）
@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "版番号（例 0.5.1。v は付けない）"
+        description: "版番号（公開日 YY.MM.DD。例 26.12.25、同じ日の2回目は 26.12.25-2。v は付けない）"
         required: true
       notes:
         description: "更新内容の要約（利用者向け。\\n で改行。変更の一覧とダウンロードの案内は自動で付く）"
