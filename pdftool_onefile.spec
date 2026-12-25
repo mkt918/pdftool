@@ -10,8 +10,11 @@
 #   .venv\Scripts\pyinstaller --noconfirm pdftool_onefile.spec
 # pypdfium2 / pypdfium2_raw は pyinstaller-hooks-contrib に同梱フックがあるが、
 # collect_all を明示しておくことでバージョン差異があっても安定して拾えるようにしている。
+import base64
+import io
 from pathlib import Path
 
+from PIL import Image
 from PyInstaller.utils.hooks import collect_all
 
 datas = []
@@ -51,10 +54,55 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
+# 起動中の画面。1 ファイル版は展開が終わるまで Python が動かないので、PyInstaller の起動役(bootloader)に
+# 表示させる。コマは assets/splash_frames.png（scripts/make_splash.py で作る）を切り分けて Tcl に埋め込み、
+# 展開中も回る Tcl のタイマーで順に出す。閉じるのは pdftool/__main__.py（pyi_splash.close）。
+# ビルドする Python に tkinter と Pillow が要る。
+def _splash_animation():
+    sheet = Image.open('assets/splash_frames.png').convert('RGB')
+    w, h = 640, 360      # scripts/make_splash.py の W, H と同じ
+    frames = []
+    for top in range(0, sheet.height, h):
+        buf = io.BytesIO()
+        sheet.crop((0, top, w, top + h)).save(buf, 'PNG')
+        frames.append(base64.b64encode(buf.getvalue()).decode('ascii'))
+    return r'''
+set _frames {%s}
+set _started [clock milliseconds]
+set _shown -1
+image create photo _anim
+.root.canvas create image 320 180 -image _anim
+proc _animate {} {
+    global _frames _started _shown
+    set n [expr {(([clock milliseconds] - $_started) / 33) %% %d}]
+    if {$n != $_shown} {
+        _anim configure -data [lindex $_frames $n]
+        set _shown $n
+    }
+    after 15 _animate
+}
+_animate
+''' % (' '.join(frames), len(frames))
+
+
+class _AnimatedSplash(Splash):
+    def generate_script(self):
+        return super().generate_script() + "\n" + _splash_animation()
+
+
+splash = _AnimatedSplash(
+    'assets/splash.png',
+    binaries=a.binaries,
+    datas=a.datas,
+    always_on_top=False,     # ほかの窓の操作を邪魔しない
+)
+
 # 出力: dist/Relier-onefile.exe（Release の添付名。v0.3.3 以前が探す PDFUtility.exe とは別名にする）
 exe = EXE(
     pyz,
     a.scripts,
+    splash,
+    splash.binaries,
     a.binaries,
     a.datas,
     [],

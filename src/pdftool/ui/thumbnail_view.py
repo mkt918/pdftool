@@ -90,6 +90,7 @@ class ThumbnailModel(QAbstractListModel):
         self._decorators: dict[str, Callable] = {}
         self._deco_version = 0
         self._deco_cache: dict[tuple, QPixmap] = {}
+        self._key_rows: tuple | None = None   # (作ったときのページ列, 画像幅, {キー: 行}) の索引
         worker.ready.connect(self._on_ready)
         worker.failed.connect(self._on_failed)
 
@@ -288,7 +289,15 @@ class ThumbnailModel(QAbstractListModel):
     def _rows_for_key(self, key: str) -> list[int]:
         if self._page_list is None:
             return []
-        return [i for i, r in enumerate(self._page_list.pages) if _cache_key(r, self._width) == key]
+        # 1 枚描けるたびに全ページを探すと、ページ数の 2 乗の時間がかかるので索引を作っておく。
+        # ページ列は変更のたびに別のタプルになるので、入れ替わったら作り直せばよい。
+        pages = self._page_list.pages
+        if self._key_rows is None or self._key_rows[0] is not pages or self._key_rows[1] != self._width:
+            index: dict[str, list[int]] = {}
+            for i, r in enumerate(pages):
+                index.setdefault(_cache_key(r, self._width), []).append(i)
+            self._key_rows = (pages, self._width, index)
+        return self._key_rows[2].get(key, [])
 
     def _on_ready(self, key: str, image: QImage) -> None:
         self._pending.discard(key)

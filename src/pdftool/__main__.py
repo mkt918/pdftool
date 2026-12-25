@@ -12,11 +12,22 @@ def _log_path() -> Path:
     return Path(tempfile.gettempdir()) / "pdftool_error.log"
 
 
+def _close_splash() -> None:
+    """1 ファイル版の起動中画面（pdftool_onefile.spec の Splash）を閉じる。それ以外では何もしない。"""
+    try:
+        import pyi_splash
+
+        pyi_splash.close()
+    except Exception:  # noqa: BLE001 — 起動中画面が無い（開発時・フォルダ版）
+        pass
+
+
 def _install_excepthook() -> None:
     """exe化(--windowed)するとコンソールが無く、素の例外は何も表示されず消えてしまう。
     ログファイルに書き出し、QApplication があればダイアログでも知らせる。"""
 
     def hook(exc_type, exc, tb) -> None:
+        _close_splash()
         text = "".join(traceback.format_exception(exc_type, exc, tb))
         log_path = _log_path()
         try:
@@ -53,6 +64,8 @@ def main(argv: list[str] | None = None) -> int:
     apply_theme(app)
     win = MainWindow()
     win.show()
+    app.processEvents()          # 画面を描いてから起動中の表示を消す
+    _close_splash()
     from pdftool.utils import updater
 
     if updater.is_frozen():      # exe 版だけ、起動時に最新版を確認する

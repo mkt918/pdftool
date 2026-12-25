@@ -14,7 +14,10 @@ CLI:
 from __future__ import annotations
 
 import argparse
+import os
 import sys
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Sequence
@@ -76,12 +79,61 @@ ProgressCallback = Callable[[ExportProgress], None]
 CancelCheck = Callable[[], bool]
 
 
+PNG_COMPRESS_LEVEL = 3             # 既定の 6 は保存が遅い（スキャンしたページで 2 倍以上）。大きさの差は数 % 程度
+_MAX_PENDING_PIXELS = 60_000_000   # 保存待ちの画像の合計画素数の上限（メモリの使いすぎを防ぐ）
+
+
 def _save_image(img: Image.Image, dest: Path, options: ExportOptions) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     if options.fmt in ("jpg", "jpeg"):
         img.convert("RGB").save(dest, options.pil_format, quality=options.jpeg_quality)
     else:
-        img.save(dest, options.pil_format)
+        img.save(dest, options.pil_format, compress_level=PNG_COMPRESS_LEVEL)
+
+
+class _ImageSaver:
+    """画像の保存を別スレッドで並行して行う（時間の大半は圧縮）。描画は呼び出し側で 1 枚ずつ行う。
+
+    完了の通知（progress）と files への追加は、頼んだ順に呼び出し側のスレッドで行う。
+    with を抜けるときは、例外（中断を含む）でも保存中のファイルを書き終える。
+    """
+
+    def __init__(self, options: ExportOptions, total: int, files: list[Path], progress: ProgressCallback | None):
+        self.options, self.total, self.files, self.progress = options, total, files, progress
+        self.workers = min(4, os.cpu_count() or 1)
+        self.pool = ThreadPoolExecutor(max_workers=self.workers)
+        self.pending: deque = deque()          # (保存先, Future, 画素数)
+
+    def __enter__(self) -> "_ImageSaver":
+        return self
+
+    def __exit__(self, exc_type, *_) -> None:
+        try:
+            if exc_type is None:
+                while self.pending:
+                    self._finish_oldest()
+        finally:
+            self.pool.shutdown(wait=True)
+
+    def wait_for(self, dest: Path) -> None:
+        """dest と同じ名前が保存待ちなら書き終える（unique_path が気づけるように）。"""
+        while any(d == dest for d, _f, _n in self.pending):
+            self._finish_oldest()
+
+    def submit(self, img: Image.Image, dest: Path) -> None:
+        pixels = img.width * img.height
+        while self.pending and (len(self.pending) >= self.workers
+                                or sum(n for _d, _f, n in self.pending) + pixels > _MAX_PENDING_PIXELS):
+            self._finish_oldest()
+        self.pending.append((dest, self.pool.submit(_save_image, img, dest, self.options), pixels))
+
+    def _finish_oldest(self) -> None:
+        dest, future, _pixels = self.pending.popleft()
+        future.result()
+        self.files.append(dest)
+        if self.progress:
+            i = len(self.files)
+            self.progress(ExportProgress(i, self.total, dest, f"{i}/{self.total} ページ目を書き出しました: {dest.name}"))
 
 
 def export_pages(
@@ -106,19 +158,16 @@ def export_pages(
         idx = list(indices) if indices is not None else list(range(doc.page_count))
         if not idx:
             raise ValueError("書き出すページがありません")
-        for i, page_index in enumerate(idx, start=1):
-            if cancel is not None and cancel():
-                raise ExportCancelled()
-            if not 0 <= page_index < doc.page_count:
-                raise IndexError(f"ページ番号が範囲外です: {page_index}")
-            img = doc.render_page(page_index, dpi=options.dpi)
-            dest = naming.unique_path(folder / naming.numbered_name(src, page_index + 1, options.ext))   # 同じフォルダに既にあれば _2…
-            _save_image(img, dest, options)
-            files.append(dest)
-            if progress:
-                progress(ExportProgress(
-                    i, len(idx), dest, f"{i}/{len(idx)} ページ目を書き出しました: {dest.name}"
-                ))
+        with _ImageSaver(options, len(idx), files, progress) as saver:
+            for page_index in idx:
+                if cancel is not None and cancel():
+                    raise ExportCancelled()
+                if not 0 <= page_index < doc.page_count:
+                    raise IndexError(f"ページ番号が範囲外です: {page_index}")
+                img = doc.render_page(page_index, dpi=options.dpi)
+                target = folder / naming.numbered_name(src, page_index + 1, options.ext)
+                saver.wait_for(target)
+                saver.submit(img, naming.unique_path(target))   # 同じフォルダに既にあれば _2…
     return ExportResult(output_dir=folder, files=files)
 
 
@@ -150,21 +199,18 @@ def export_refs(
     files: list[Path] = []
     docs: dict[Path, PdfDocument] = {}
     try:
-        for i, ref in enumerate(refs, start=1):
-            if cancel is not None and cancel():
-                raise ExportCancelled()
-            doc = docs.get(ref.source_path)
-            if doc is None:
-                doc = PdfDocument(ref.source_path, password=passwords.get(ref.source_path))
-                docs[ref.source_path] = doc
-            img = doc.render_page(ref.source_index, dpi=options.dpi, rotation=ref.rotation, crop=ref.crop)
-            dest = naming.unique_path(folder / naming.numbered_name(base, numbers[i - 1], options.ext))   # 同じフォルダに既にあれば _2…
-            _save_image(img, dest, options)
-            files.append(dest)
-            if progress:
-                progress(ExportProgress(
-                    i, len(refs), dest, f"{i}/{len(refs)} ページ目を書き出しました: {dest.name}"
-                ))
+        with _ImageSaver(options, len(refs), files, progress) as saver:
+            for ref, number in zip(refs, numbers):
+                if cancel is not None and cancel():
+                    raise ExportCancelled()
+                doc = docs.get(ref.source_path)
+                if doc is None:
+                    doc = PdfDocument(ref.source_path, password=passwords.get(ref.source_path))
+                    docs[ref.source_path] = doc
+                img = doc.render_page(ref.source_index, dpi=options.dpi, rotation=ref.rotation, crop=ref.crop)
+                target = folder / naming.numbered_name(base, number, options.ext)
+                saver.wait_for(target)
+                saver.submit(img, naming.unique_path(target))   # 同じフォルダに既にあれば _2…
     finally:
         for d in docs.values():
             d.close()
