@@ -646,6 +646,11 @@ impose_pages(pages, dest, spec, passwords=None, *, stamps=None, progress=None, c
 `export_refs(..., page_numbers=...)` を追加（上の export_refs 参照）。ExportPanel は選択行から
 `page_numbers=[行番号 + 1, ...]` を渡し、`_p001` ではなく画面上の実際のページ番号で保存する。
 
+`export_refs(..., stamps=None, redactions=None, inks=None)` を追加。指定は `write_pages` と同じ形
+（redactions・inks のキーは refs の何番目か）。どれかがあれば一時 PDF に反映してから画像にし、一時 PDF は消す。
+ExportPanel の「墨消し・書き込みなどの修正を反映する」（既定オン）が `FinishPanel.current_edits(refs)` で集めて渡す。
+墨消し・書き込みは仕上げタブのチェックに関係なく反映、ページ番号・透かし・ラベルはチェックしたものだけ、面付けは含めない。
+
 ### スピンボックス・コンボボックスの矢印（ui/theme.py）
 
 Qt のスタイルシートは CSS の border 三角形を描けず灰色の四角になるため、`_make_arrow()` で矢印 PNG を生成し、

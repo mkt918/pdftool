@@ -481,6 +481,20 @@ class FinishPanel(PanelBase):
             raise ValueError("書き込みがありません（ビューアのペン・蛍光ペンか、リボンの「挿入」で書き込んでください）")
         return inks
 
+    def current_edits(self, refs: Sequence[PageRef]) -> tuple[dict, dict]:
+        """画像書き出しに反映する修正。(墨消しの指定, export_refs に渡す引数)。
+
+        墨消しと書き込みは、この画面のチェックに関係なく今あるものをすべて使う（画面で見えている修正を
+        落とさないため）。ページ番号・透かし・ラベルはチェックしたものだけ。面付けは含めない。
+        """
+        marks = self._current_marks()
+        edits = {
+            "stamps": self._collect_stamps() or None,
+            "redactions": marks_by_index(refs, marks) or None,
+            "inks": marks_by_index(refs, self._current_inks()) or None,
+        }
+        return marks, {k: v for k, v in edits.items() if v}
+
     def _settings(self):
         """(stamps, impose, marks, inks)。何も選ばれていない・値が不正なら ValueError。"""
         stamps = self._collect_stamps()

@@ -131,3 +131,19 @@ def test_export_same_page_twice_does_not_overwrite(image_pdf: Path):
     result = export_pages(image_pdf, [0, 0, 0], options=ExportOptions(dpi=72))
     assert len({p.name for p in result.files}) == 3
     assert all(p.is_file() for p in result.files)
+
+
+def test_export_refs_applies_redaction_and_leaves_no_pdf(image_pdf: Path, tmp_path: Path):
+    refs = [PageRef(image_pdf, 0), PageRef(image_pdf, 1)]
+    r = export_refs(refs, image_pdf, options=ExportOptions(dpi=72), redactions={1: ((0.25, 0.25, 0.75, 0.75),)})
+    plain, redacted = (Image.open(f).convert("RGB") for f in r.files)
+    center = (redacted.width // 2, redacted.height // 2)
+    assert redacted.getpixel(center) == (0, 0, 0)
+    assert plain.getpixel(center) != (0, 0, 0)
+    assert abs(redacted.width - plain.width) <= 1 and abs(redacted.height - plain.height) <= 1
+    assert not list(r.output_dir.parent.rglob("edited*.pdf"))
+
+
+def test_export_refs_edits_cancel(image_pdf: Path):
+    with pytest.raises(ExportCancelled):
+        export_refs([PageRef(image_pdf, 0)], image_pdf, redactions={0: ((0, 0, 1, 1),)}, cancel=lambda: True)

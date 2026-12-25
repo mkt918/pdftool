@@ -27,7 +27,7 @@ from pypdf.generic import RectangleObject
 
 from pdftool.core.pdfpack import repack_in_place
 from pdftool.core.shapes import Mark, draw_marks
-from pdftool.core.redact import Rect, add_image_page, render_redacted, scrub
+from pdftool.core.redact import REDACT_DPI, Rect, add_image_page, render_redacted, scrub
 from pdftool.core.document import (
     Crop,
     PdfBrokenError,
@@ -480,6 +480,7 @@ def prepare_pages(
     stamps: Sequence[TextStamp] | None = None,
     redactions: dict[int, Sequence[Rect]] | None = None,
     inks: dict[int, Sequence[Mark]] | None = None,
+    redact_dpi: float = REDACT_DPI,
     progress: Callable[[WriteProgress], None] | None = None,
     cancel: Callable[[], bool] | None = None,
 ) -> Iterator:
@@ -503,8 +504,8 @@ def prepare_pages(
             raise WriteCancelled()
         if redactions and redactions.get(i):
             img = render_redacted(ref.source_path, ref.source_index, ref.rotation, ref.crop,
-                                  redactions[i], passwords.get(ref.source_path))
-            added = add_image_page(writer, img)
+                                  redactions[i], passwords.get(ref.source_path), dpi=redact_dpi)
+            added = add_image_page(writer, img, dpi=redact_dpi)
             if painter is not None:
                 painter.stamp_page(added, list(stamps), i, total)
             if inks and inks.get(i):
@@ -575,6 +576,7 @@ def write_pages(
     stamps: Sequence[TextStamp] | None = None,
     redactions: dict[int, Sequence[Rect]] | None = None,
     inks: dict[int, Sequence[Mark]] | None = None,
+    redact_dpi: float = REDACT_DPI,
     progress: Callable[[WriteProgress], None] | None = None,
     cancel: Callable[[], bool] | None = None,
 ) -> Path:
@@ -592,7 +594,7 @@ def write_pages(
     dest = check_dest(pages, dest)
     writer = PdfWriter()
     for _ in prepare_pages(pages, writer, passwords, stamps=stamps, redactions=redactions, inks=inks,
-                           progress=progress, cancel=cancel):
+                           redact_dpi=redact_dpi, progress=progress, cancel=cancel):
         pass
     _atomic_write(writer, dest, redacted=bool(redactions))
     return dest

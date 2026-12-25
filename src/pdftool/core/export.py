@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import sys
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -25,8 +26,11 @@ from typing import Callable, Sequence
 from PIL import Image
 
 from pdftool.core.document import PdfDocument, PdfError
-from pdftool.core.pageops import PageRef, parse_page_spec
-from pdftool.utils import naming
+from pdftool.core.pageops import PageRef, WriteCancelled, parse_page_spec, write_pages
+from pdftool.core.redact import Rect
+from pdftool.core.shapes import Mark
+from pdftool.core.stamp import TextStamp
+from pdftool.utils import naming, tempfiles
 
 _EXT_BY_FMT = {"png": ".png", "jpg": ".jpg", "jpeg": ".jpg"}
 _PIL_FORMAT = {"png": "PNG", "jpg": "JPEG", "jpeg": "JPEG"}
@@ -179,6 +183,9 @@ def export_refs(
     out_dir: Path | None = None,
     passwords: dict[Path, str] | None = None,
     page_numbers: Sequence[int] | None = None,
+    stamps: Sequence[TextStamp] | None = None,
+    redactions: dict[int, Sequence[Rect]] | None = None,
+    inks: dict[int, Sequence[Mark]] | None = None,
     progress: ProgressCallback | None = None,
     cancel: CancelCheck | None = None,
 ) -> ExportResult:
@@ -187,6 +194,9 @@ def export_refs(
     回転(ref.rotation)を反映して描画する。複数の元 PDF が混在していても良い（結合後の書き出しに対応）。
     ファイル名の番号は page_numbers（1 始まり。画面上の何ページ目か）を使う。
     例: 5, 8 ページ目だけ書き出すと _p005, _p008。省略時は refs の並び順で 1..n。
+
+    stamps / redactions / inks は write_pages と同じ指定（redactions・inks のキーは refs の何番目か）。
+    どれかがあれば、反映した一時 PDF を作ってから画像にし、一時 PDF は消す（利用者のフォルダに PDF は残らない）。
     """
     if not refs:
         raise ValueError("書き出すページがありません")
@@ -195,10 +205,22 @@ def export_refs(
         raise ValueError("page_numbers の数がページ数と合いません")
     base = Path(base)
     passwords = passwords or {}
-    folder = naming.output_dir(base, options.fmt, out_dir, reuse_existing=True)
+    temp_dir: Path | None = None
     files: list[Path] = []
     docs: dict[Path, PdfDocument] = {}
     try:
+        if stamps or redactions or inks:
+            temp_dir = tempfiles.new_subdir()
+            try:
+                edited = write_pages(refs, temp_dir / "edited.pdf", passwords, stamps=stamps,
+                                     redactions=redactions, inks=inks, cancel=cancel,
+                                     redact_dpi=options.dpi)   # 墨消しページも指定の解像度で作る
+            except WriteCancelled as e:
+                raise ExportCancelled() from e
+            # 以降は一時 PDF の i ページ目を描く（回転・トリミングは反映済み。暗号化もされていない）
+            refs = [PageRef(edited, i) for i in range(len(refs))]
+            passwords = {}
+        folder = naming.output_dir(base, options.fmt, out_dir, reuse_existing=True)
         with _ImageSaver(options, len(refs), files, progress) as saver:
             for ref, number in zip(refs, numbers):
                 if cancel is not None and cancel():
@@ -214,6 +236,8 @@ def export_refs(
     finally:
         for d in docs.values():
             d.close()
+        if temp_dir is not None:
+            shutil.rmtree(temp_dir, ignore_errors=True)
     return ExportResult(output_dir=folder, files=files)
 
 
