@@ -19,7 +19,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 W, H, S = 640, 360, 2                       # S 倍で描いて縮める（輪郭をなめらかにする）
 INK = (13, 13, 16)
 PAPER = (238, 235, 228)
-RED = (255, 74, 46)
+RED = (255, 74, 46)             # 差し色。画面全体には塗らない（目が疲れる）
+SHADE = (38, 38, 45)
 GREY = (112, 112, 120)
 
 
@@ -109,7 +110,7 @@ class Art:
         self.text(c, 602, 24, f"{n // 30:02d}:{n % 30:02d}", 600, 8, color, track=2, anchor="r")
         self.text(c, 38, 337, "PDF UTILITY", 600, 8, color, track=3, anchor="l")
         for i in range(12):               # 右下の小さな目盛りが順に伸び縮みする
-            h = 3 + 6 * abs(math.sin(n * 0.35 + i * 0.7))
+            h = 3 + 6 * abs(math.sin(n * 0.18 + i * 0.7))
             c.rect(556 + i * 4, 340 - h, 558 + i * 4, 340, color)
 
     # -- 場面 ------------------------------------------------------------------
@@ -135,16 +136,6 @@ class Art:
         c.rect(320 - w, 92, 320 + w, 94, GREY)
         c.rect(320 - w, 254, 320 + w, 256, GREY)
         c.rect(110 + 400 * inout(t), 264, 130 + 400 * inout(t), 270, RED)
-
-    def s_marquee(self, c, t):           # 赤地に大きな文字の帯が左右へ流れる
-        for row, y in enumerate((62, 180, 298)):
-            move = (t * 190 + 90 * out(t * 3)) * (1 if row % 2 else -1)
-            for k in range(-1, 4):
-                x = k * 410 + move - 120
-                self.text(c, x, y, "RELIER", 900, 82, INK, anchor="l", stroke=0 if row == 1 else 1.2)
-                c.circle(x + 385, y, 9, INK)
-        for y in (120, 238):
-            c.rect(0, y, 640 * out(t * 2.5), y + 3, INK)
 
     def s_split(self, c, t):             # 上下に割れた画面が左右からはまる
         a = out(t * 2.2)
@@ -187,7 +178,7 @@ class Art:
         self.text(c, 320 + 90 - 180 * inout(t), 180, "Relier", 900, 230, PAPER)
         for i in range(10):
             k = out(t * 2.2 - i * 0.07)
-            c.rect(i * 64, 360 * k, i * 64 + 64, 360, RED)
+            c.rect(i * 64, 360 * k, i * 64 + 64, 360, SHADE)
             c.rect(i * 64 + 62, 0, i * 64 + 64, 360, INK)
 
     def s_cells(self, c, t):             # 6 つのマスが順にめくれて 1 文字ずつ出る
@@ -195,7 +186,7 @@ class Art:
             x = 50 + i * 90
             k = out(t * 3 - i * 0.22)
             h = 62 * k
-            fill = RED if i == int(t * 14) % 6 else INK
+            fill = RED if i == int(t * 6) % 6 else INK
             c.rect(x, 180 - h, x + 84, 180 + h, fill)
             if k > 0.35:
                 self.text(c, x + 42, 180, ch, 900, 58, PAPER, clip=(180 - h, 180 + h))
@@ -217,11 +208,11 @@ class Art:
 
 # (場面, コマ数, 背景, 飾りの色)
 SCENES = (
-    ("s_initial", 20, INK, GREY), ("s_drop", 24, INK, GREY), ("s_marquee", 18, RED, INK),
-    ("s_split", 18, INK, GREY), ("s_orbit", 22, INK, GREY), ("s_pages", 22, PAPER, INK),
-    ("s_stripes", 18, INK, INK), ("s_cells", 22, PAPER, INK), ("s_lockup", 40, INK, GREY),
+    ("s_initial", 34, INK, GREY), ("s_drop", 42, INK, GREY),
+    ("s_split", 32, INK, GREY), ("s_orbit", 38, INK, GREY), ("s_pages", 40, PAPER, INK),
+    ("s_stripes", 32, INK, INK), ("s_cells", 40, PAPER, INK), ("s_lockup", 64, INK, GREY),
 )
-WIPE = 5      # 場面の頭で、前の場面を押しのけるコマ数
+WIPE = 9      # 場面の頭で、前の場面を押しのけるコマ数
 
 
 def render(art: Art) -> list[Image.Image]:
@@ -245,10 +236,10 @@ def render(art: Art) -> list[Image.Image]:
                 px, py = round(dx * (1 - k) * W * S), round(dy * (1 - k) * H * S)
                 if dx:
                     ex = px if dx > 0 else px + W * S
-                    edge.rectangle([ex - 5 * S, 0, ex + 5 * S, H * S], fill=RED if bg != RED else INK)
+                    edge.rectangle([ex - 5 * S, 0, ex + 5 * S, H * S], fill=RED)
                 else:
                     ey = py if dy > 0 else py + H * S
-                    edge.rectangle([0, ey - 5 * S, W * S, ey + 5 * S], fill=RED if bg != RED else INK)
+                    edge.rectangle([0, ey - 5 * S, W * S, ey + 5 * S], fill=RED)
                 img = mixed
             frames.append(img.resize((W, H), Image.LANCZOS))
             n += 1
