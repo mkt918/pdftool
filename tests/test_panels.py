@@ -470,3 +470,22 @@ def test_finish_panel_output_for_image_goes_next_to_original(win: MainWindow, tm
     panel.run_btn.click()
     assert wait_until(lambda: "保存しました" in panel.status_label.text())
     assert panel._last_output.parent == tmp_path and "スキャン_stamped" in panel._last_output.name
+
+
+def test_export_panel_reflects_redaction_and_ink(win: MainWindow, tmp_path: Path):
+    from PIL import Image
+    from pdftool.core.ink import PEN, Stroke
+
+    panel = export_panel(win)
+    win.open_pdf(make_image_pdf(tmp_path / "修正 反映.pdf", pages=1))
+    ref = win.page_list[0]
+    win.finish_panel._marks = {ref: ((0.1, 0.1, 0.4, 0.4),)}
+    win.viewer._strokes = {ref: [Stroke(PEN, (255, 0, 0), 0.05, ((0.6, 0.7), (0.9, 0.7)))]}
+    panel.dpi_spin.setValue(72)
+    assert panel.edits_check.isChecked()
+    panel.run_btn.click()
+    assert wait_until(lambda: "完了" in panel.status_label.text() or "エラー" in panel.status_label.text())
+    img = Image.open(next(panel._last_output_dir.glob("*.png"))).convert("RGB")
+    assert img.getpixel((int(img.width * 0.25), int(img.height * 0.25))) == (0, 0, 0)
+    r, g, b = img.getpixel((int(img.width * 0.75), int(img.height * 0.7)))
+    assert r > 200 and g < 60 and b < 60

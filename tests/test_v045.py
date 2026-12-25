@@ -221,6 +221,7 @@ def test_split_warns_only_when_a_marked_page_is_included(win, marked, tmp_path: 
 
 def test_image_export_warns(win, marked, tmp_path: Path):
     panel = win.panels[0]
+    panel.edits_check.setChecked(False)          # 修正を反映しないときだけ確かめる
     win.view.select_rows([1])
     before = _outputs(tmp_path)
     panel._run()
@@ -229,6 +230,15 @@ def test_image_export_warns(win, marked, tmp_path: Path):
     marked.answer = True
     panel.dpi_spin.setValue(30)
     panel._run()
+    assert wait_until(lambda: "完了" in panel.status_label.text())
+
+
+def test_image_export_with_edits_does_not_warn(win, marked, tmp_path: Path):
+    panel = win.panels[0]
+    win.view.select_rows([1])
+    panel.dpi_spin.setValue(30)
+    panel._run()
+    assert not marked.calls
     assert wait_until(lambda: "完了" in panel.status_label.text())
 
 

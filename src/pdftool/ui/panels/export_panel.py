@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFormLayout,
     QHBoxLayout,
@@ -89,6 +90,14 @@ class ExportPanel(PanelBase):
         )
         lay.addWidget(opt_box)
 
+        self.edits_check = QCheckBox("墨消し・書き込みなどの修正を反映する")
+        self.edits_check.setChecked(True)
+        self.edits_check.setToolTip(
+            "墨消し、ビューアの書き込み（ペン・図形・文字・画像）、「仕上げ」でチェックした\n"
+            "ページ番号・透かし・ラベルを画像に入れます。面付けは入りません。"
+        )
+        lay.addWidget(self.edits_check)
+
         btn_row_lay = QVBoxLayout()
         self.run_btn = QPushButton("書き出しを実行")
         self.run_btn.clicked.connect(self._run)
@@ -145,7 +154,8 @@ class ExportPanel(PanelBase):
 
     def _set_running_ui(self, running: bool) -> None:
         """実行中は設定を変えても反映されない（開始時の値で走る）ので、触れないようにする。"""
-        for w in (self.range_combo, self.spec_edit, self.dpi_spin, self.fmt_combo, self.quality_spin):
+        for w in (self.range_combo, self.spec_edit, self.dpi_spin, self.fmt_combo, self.quality_spin,
+                  self.edits_check):
             w.setEnabled(not running)
         if not running:
             # dpi_spin/fmt_combo/spec_edit は常に有効に戻すが、quality_spin と spec_edit は
@@ -177,7 +187,15 @@ class ExportPanel(PanelBase):
             self.window_.show_error(str(e))
             return
         refs = [pl[r] for r in rows]
-        if not self.window_.confirm_without_redactions(refs, "書き出す"):
+        self.window_.viewer.finish_editing()          # 入力中の文字なども確定してから集める
+        marks, edits = {}, {}
+        if self.edits_check.isChecked():
+            try:
+                marks, edits = self.window_.finish_panel.current_edits(refs)
+            except ValueError as e:                   # 透かしの文字が空など
+                self.window_.show_error(str(e))
+                return
+        if not self.window_.confirm_without_redactions(refs, "書き出す", applied=marks):
             return
 
         options = ExportOptions(
@@ -199,7 +217,7 @@ class ExportPanel(PanelBase):
 
         self._worker = self.window_.run_worker(
             export_refs, refs, base,
-            options=options, passwords=passwords, page_numbers=[r + 1 for r in rows],
+            options=options, passwords=passwords, page_numbers=[r + 1 for r in rows], **edits,
             on_finished=self._on_finished, on_error=self._on_error,
             on_progress=self._on_progress, on_cancelled=self._on_cancelled,
         )
