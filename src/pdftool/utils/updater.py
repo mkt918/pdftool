@@ -53,9 +53,9 @@ class UpdateInfo:
 
 
 def parse_version(text: str) -> tuple[int, ...]:
-    """'v0.2.10' → (0, 2, 10)。解釈できない部分は無視する。"""
+    """'v0.2.10' → (0, 2, 10)、'v26.12.25-2' → (26, 12, 25, 2)。解釈できない部分は無視する。"""
     parts: list[int] = []
-    for p in text.strip().lstrip("vV").split("."):
+    for p in text.strip().lstrip("vV").replace("-", ".").split("."):
         digits = "".join(c for c in p if c.isdigit())
         if not digits:
             break

@@ -41,7 +41,7 @@ def make_zip(app_dir: Path, dest: Path) -> None:
 
 
 def main() -> int:
-    if len(sys.argv) < 2 or not re.fullmatch(r"\d{2}\.\d{2}\.\d{2}(\.\d+)?", sys.argv[1]):
+    if len(sys.argv) < 2 or not re.fullmatch(r"\d{2}\.\d{2}\.\d{2}(-\d+)?", sys.argv[1]):
         print("使い方: release.bat 26.12.25 [メモ]")
         return 1
     ver = sys.argv[1]
