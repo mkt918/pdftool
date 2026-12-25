@@ -88,17 +88,21 @@ def main(argv: list[str] | None = None) -> int:
     from pdftool.ui.main_window import MainWindow
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
-    app.setApplicationName("pdftool")
+    app.setOrganizationName("pdftool")
+    app.setApplicationName("PDFUtility")      # 設定の保存先（MainWindow と同じ）
     app.setWindowIcon(QIcon(str(_icon_path())))
-    from pdftool.ui.theme import apply_theme
+    from PySide6.QtCore import QSettings
 
-    apply_theme(app)
+    from pdftool.ui.theme import apply_theme, paint_titlebar, saved_mode
+
+    apply_theme(app, saved_mode(QSettings()))
     _splash_progress(96)
     win = MainWindow()
     if _cancel_requested():
         win.close()
         return 0
     _splash_progress(100)
+    paint_titlebar(win)          # 表示する前に塗って、白いタイトルバーが一瞬出ないようにする
     win.show()
     app.processEvents()          # 画面を描いてから起動中の表示を消す
     _close_splash()

@@ -45,6 +45,7 @@ from pdftool.core.batch import (
 from pdftool.core.compress import format_size
 from pdftool.core.export import ExportOptions
 from pdftool.ui.panels.base import PanelBase
+from pdftool.ui import theme
 
 if TYPE_CHECKING:
     from pdftool.ui.main_window import MainWindow
@@ -75,7 +76,7 @@ class BatchPanel(PanelBase):
             "現在開いている PDF とは関係なく、指定したフォルダの中身をまとめて処理します。"
         )
         intro.setWordWrap(True)
-        intro.setStyleSheet("color: #666;")
+        intro.setProperty("tone", "muted")
         lay.addWidget(intro)
 
         folder_box = QGroupBox("① 対象フォルダ")
@@ -112,6 +113,7 @@ class BatchPanel(PanelBase):
 
         btn_row = QHBoxLayout()
         self.run_btn = QPushButton("③ この内容で実行")
+        self.run_btn.setProperty("role", "primary")
         self.run_btn.clicked.connect(self._run)
         btn_row.addWidget(self.run_btn)
         self.cancel_btn = QPushButton("キャンセル")
@@ -223,7 +225,7 @@ class BatchPanel(PanelBase):
                 self._found = pdfs
                 self._update_summary()
                 if error:
-                    self._show_summary(f"⚠ フォルダを調べられません: {error}", "#b00", False)
+                    self._show_summary(f"⚠ フォルダを調べられません: {error}", "error", False)
 
             self._counter = self.window_.run_worker(
                 list_pdfs, Path(folder), self.recursive_check.isChecked(),
@@ -231,9 +233,9 @@ class BatchPanel(PanelBase):
             )
         self._update_summary()
 
-    def _show_summary(self, text: str, color: str, runnable: bool) -> None:
+    def _show_summary(self, text: str, tone: str, runnable: bool) -> None:
         self.folder_status_label.setText(text)
-        self.folder_status_label.setStyleSheet(f"color: {color};")
+        theme.set_tone(self.folder_status_label, tone)
         self.run_btn.setEnabled(runnable)
 
     def _update_summary(self, *_args) -> None:
@@ -242,28 +244,28 @@ class BatchPanel(PanelBase):
             return  # 実行中は入力欄がロックされているのでそのまま
         folder = self.folder_edit.text().strip()
         if not folder:
-            self._show_summary("フォルダを指定すると、対象件数がここに表示されます", "#666", False)
+            self._show_summary("フォルダを指定すると、対象件数がここに表示されます", "muted", False)
             return
         if not Path(folder).is_dir():
-            self._show_summary("⚠ フォルダが見つかりません", "#b00", False)
+            self._show_summary("⚠ フォルダが見つかりません", "error", False)
             return
         if self._found is None:
-            self._show_summary("PDF を数えています…", "#666", False)
+            self._show_summary("PDF を数えています…", "muted", False)
             return
         if not self._found:
-            self._show_summary("⚠ このフォルダに PDF が見つかりません", "#b00", False)
+            self._show_summary("⚠ このフォルダに PDF が見つかりません", "error", False)
             return
         compressing = self.radio_compress.isChecked()
         pdfs = compress_targets(self._found) if compressing else self._found
         skipped = len(self._found) - len(pdfs)
         note = f"\n前回の圧縮結果 {skipped} 件は対象外です" if skipped else ""
         if not pdfs:
-            self._show_summary(f"⚠ 圧縮する PDF がありません{note}", "#b00", False)
+            self._show_summary(f"⚠ 圧縮する PDF がありません{note}", "error", False)
             return
         if compressing and self.window_.gs_path is None:
             self._show_summary(
                 f"{len(pdfs)} 件の PDF が見つかりました（⚠ Ghostscript未検出のため圧縮はできません）{note}",
-                "#b00", False)
+                "error", False)
             return
 
         if compressing:
@@ -276,7 +278,7 @@ class BatchPanel(PanelBase):
         else:
             mode = "画像書き出し"
             detail = f"{self.e_dpi_spin.value()}dpi・{self.e_fmt_combo.currentText()}"
-        self._show_summary(f"✓ {len(pdfs)} 件の PDF を{mode}します（{detail}）{note}", "#076b07", True)
+        self._show_summary(f"✓ {len(pdfs)} 件の PDF を{mode}します（{detail}）{note}", "ok", True)
 
     # -- 実行 -------------------------------------------------------------
     def _run(self) -> None:

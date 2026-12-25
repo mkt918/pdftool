@@ -50,7 +50,7 @@ class ExportPanel(PanelBase):
         self.range_combo.addItem("範囲指定", "spec")
         range_lay.addWidget(self.range_combo)
         self.selection_label = QLabel()
-        self.selection_label.setStyleSheet("color: #666;")
+        self.selection_label.setProperty("tone", "muted")
         self.selection_label.setWordWrap(True)
         range_lay.addWidget(self.selection_label)
         sel_row = QHBoxLayout()
@@ -100,6 +100,7 @@ class ExportPanel(PanelBase):
 
         btn_row_lay = QVBoxLayout()
         self.run_btn = QPushButton("書き出しを実行")
+        self.run_btn.setProperty("role", "primary")
         self.run_btn.clicked.connect(self._run)
         btn_row_lay.addWidget(self.run_btn)
         self.cancel_btn = QPushButton("キャンセル")

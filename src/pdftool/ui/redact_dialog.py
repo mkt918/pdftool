@@ -28,6 +28,7 @@ from pdftool.core.document import PdfDocument
 from pdftool.core.pageops import PageRef
 from pdftool.core.redact import Rect, normalize_rect
 from pdftool.utils.worker import pil_to_qimage
+from pdftool.ui import theme
 
 VIEW_DPI = 110.0
 
@@ -115,7 +116,7 @@ class RedactCanvas(QWidget):
     # -- 描画 -------------------------------------------------------------
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor("#e5e7eb"))
+        p.fillRect(self.rect(), QColor(theme.color("stage")))
         page = self._page_rect()
         if page.isEmpty():
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "読み込み中…")
@@ -158,7 +159,7 @@ class RedactDialog(QDialog):
         hint = QLabel("ドラッグで黒塗りする範囲を囲みます。右クリックでその範囲を取り消します。"
                       "墨消ししたページは画像になり、下の文字は完全に消えます。")
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #666;")
+        hint.setProperty("tone", "muted")
         lay.addWidget(hint)
         self.count_label = QLabel()                      # 指定した数と、まとめて操作した結果
         self.count_label.setWordWrap(True)

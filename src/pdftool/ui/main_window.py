@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QCoreApplication, QSettings, QSize, Qt, QThreadPool, QTimer, QUrl
-from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QDragEnterEvent, QDropEvent, QImage, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QDesktopServices, QDragEnterEvent, QDropEvent, QImage, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -77,6 +77,8 @@ from pdftool.ui.thumbnail_view import THUMB_SIZES, ThumbnailModel, ThumbnailView
 from pdftool.utils import updater
 from pdftool.utils.gs_locator import find_ghostscript, ghostscript_version
 from pdftool.utils.worker import ThumbnailWorker, Worker, pil_to_qimage
+from pdftool.ui import theme
+from pdftool.ui.icons import icon_for
 
 APP_TITLE = f"Relier v{__version__}"      # 上部のタイトルバーに版番号を常に出す
 
@@ -155,6 +157,7 @@ class MainWindow(QMainWindow):
         self.doc_tabs.setTabsClosable(True)
         self.doc_tabs.setMovable(True)
         self.doc_tabs.setDocumentMode(True)
+        self.doc_tabs.setDrawBase(False)          # タブの右に出る明るい線を消す
         self.doc_tabs.setExpanding(False)
         self.doc_tabs.setElideMode(Qt.TextElideMode.ElideMiddle)
         self.doc_tabs.setUsesScrollButtons(True)
@@ -180,7 +183,7 @@ class MainWindow(QMainWindow):
         head = QHBoxLayout()
         head.setContentsMargins(8, 4, 4, 0)
         self.side_title = QLabel("")
-        self.side_title.setStyleSheet("font-size: 15px; font-weight: bold; color: #2563eb;")
+        self.side_title.setProperty("role", "title")
         head.addWidget(self.side_title, 1)
         self.side_close_btn = QToolButton()
         self.side_close_btn.setText("✕")
@@ -352,13 +355,13 @@ class MainWindow(QMainWindow):
         self.act_viewer.setToolTip(self.act_viewer.statusTip())
         self.act_viewer.toggled.connect(self._set_viewer_mode)
         self.commands.add_action("viewer", self.act_viewer)
-        # 右端のパネルの出し入れ。いま押すと何が起きるかを文字と矢印で示す
-        self.act_side = QAction(self)
+        # 右端のパネルの開閉状態。ボタンは置かず、リボンの各項目とパネルの ✕（Ctrl+B）で開け閉めする
+        self.act_side = QAction("パネルの表示", self)
         self.act_side.setCheckable(True)
         self.act_side.setChecked(False)           # 起動時は隠す。リボンで該当の項目を押したときに開く
         self.act_side.setShortcut(QKeySequence("Ctrl+B"))
         self.act_side.toggled.connect(self._on_side_toggled)
-        self.commands.add_action("side", self.act_side, "パネルの表示")
+        self.addAction(self.act_side)
         self.act_ribbon_collapse = act("ribbon_collapse", "リボンを折りたたむ", lambda: self.ribbon.set_collapsed(
             not self.ribbon.collapsed), None, "リボンを折りたたむ／広げる")
         self.act_ribbon_customize = act("ribbon_customize", "リボンの編集…", self.customize_ribbon, None,
@@ -391,8 +394,54 @@ class MainWindow(QMainWindow):
         self.ribbon = RibbonBar(self.commands, layout)
         self.ribbon.set_collapsed(self.settings.value(COLLAPSED_KEY, "false") in (True, "true", "1"))
         self.ribbon.collapsed_changed.connect(lambda on: self.settings.setValue(COLLAPSED_KEY, "true" if on else "false"))
+        self.options_btn = self._build_options_button()
+        self.ribbon.set_corner(self.options_btn)
         self.setMenuWidget(self.ribbon)
         self._sync_min_width()
+
+    def _build_options_button(self) -> QToolButton:
+        """右上の歯車。表示や配色の設定をここにまとめる。"""
+        menu = QMenu(self)
+
+        def choices(title: str, items: list, current: Callable, pick: Callable) -> None:
+            sub = menu.addMenu(title)
+            group = QActionGroup(sub)
+            for value, label in items:
+                a = sub.addAction(label, lambda v=value: pick(v))
+                a.setCheckable(True)
+                a.setData(value)
+                group.addAction(a)
+            # 開くたびに、いまの値に印を合わせる（ほかの場所で変えても食い違わない）
+            sub.aboutToShow.connect(lambda: [a.setChecked(a.data() == current()) for a in group.actions()])
+
+        choices("配色", list(theme.MODE_NAMES.items()), theme.mode, self.set_theme_mode)
+        choices("サムネイルの大きさ", [(n, n) for n in THUMB_SIZES], self.size_combo.currentText,
+                self.size_combo.setCurrentText)
+        choices("文書タブの位置", [("top", "上"), ("left", "左")], lambda: self.doc_tab_position,
+                lambda v: self.tab_pos_combo.setCurrentIndex(self.tab_pos_combo.findData(v)))
+        menu.addSeparator()
+        menu.addAction(self.act_ribbon_collapse)
+        menu.addAction(self.act_ribbon_customize)
+
+        btn = QToolButton()
+        btn.setObjectName("optionsButton")
+        btn.setIcon(icon_for("options"))
+        btn.setIconSize(QSize(20, 20))
+        btn.setToolTip("オプション")
+        btn.setAccessibleName("オプション")
+        btn.setMenu(menu)
+        btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        return btn
+
+    def set_theme_mode(self, mode: str) -> None:
+        """ダーク／ライトを切り替えて保存する。"""
+        self.settings.setValue(theme.MODE_KEY, mode)
+        theme.set_mode(QApplication.instance(), mode)
+        for cmd in self.commands:
+            if cmd.action is not None and not cmd.action.icon().isNull():
+                cmd.action.setIcon(icon_for(cmd.id))
+        self.options_btn.setIcon(icon_for("options"))
+        self.ribbon.set_layout(self.ribbon.layout_data)
 
     def _open_panel(self, panel: QWidget | None, title: str = "") -> None:
         """右の機能パネルを出して、その panel だけを見せる（タブの見出しは無い）。"""
@@ -485,10 +534,6 @@ class MainWindow(QMainWindow):
         self._sync_toggles()
         if shown and not self.side_title.text():
             self.side_title.setText(getattr(self.tabs.currentWidget(), "title", ""))
-        self.act_side.setText("パネルを隠す ▶" if shown else "◀ パネルを表示")
-        self.act_side.setStatusTip("右側の機能パネルを隠して、ページを広く表示します（Ctrl+B）" if shown
-                                   else "右側の機能パネルを表示します（Ctrl+B）")
-        self.act_side.setToolTip(self.act_side.statusTip())
 
     def _build_statusbar(self) -> None:
         sb = self.statusBar()
@@ -568,12 +613,12 @@ class MainWindow(QMainWindow):
     def _update_gs_label(self) -> None:
         if self.gs_path:
             self.lbl_gs.setText(f"Ghostscript {self.gs_version or ''}".strip())
-            self.lbl_gs.setStyleSheet("")
+            theme.set_tone(self.lbl_gs, "")
             self.lbl_gs.setToolTip(str(self.gs_path))
             self.gs_recheck_btn.setVisible(False)
         else:
             self.lbl_gs.setText("Ghostscript 未検出 — 圧縮機能は使えません")
-            self.lbl_gs.setStyleSheet("color: #b00;")
+            theme.set_tone(self.lbl_gs, "error")
             self.lbl_gs.setToolTip("README の手順でインストールしてください（winget または公式インストーラ）")
             self.gs_recheck_btn.setVisible(True)
 
