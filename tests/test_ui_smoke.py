@@ -747,13 +747,10 @@ def test_double_click_without_a_document_does_nothing(win: MainWindow):
     assert not win.act_viewer.isChecked()
 
 
-def test_side_panel_toggle_says_what_it_will_do(win: MainWindow):
-    assert "隠す" in win.act_side.text() and "▶" in win.act_side.text()
-    win.act_side.setChecked(False)
-    assert not win.tabs.isVisible() or win.tabs.isHidden()
-    assert "表示" in win.act_side.text() and "◀" in win.act_side.text()
-    win.act_side.trigger()
-    assert win.act_side.isChecked() and "隠す" in win.act_side.text()
+def test_side_panel_has_no_ribbon_button_but_still_closes(win: MainWindow):
+    assert "side" not in win.ribbon.quick_ids()
+    win.side_close_btn.click()
+    assert not win.act_side.isChecked() and win.side_panel.isHidden()
 
 
 def test_discard_dialog_uses_clear_button_names(win: MainWindow, monkeypatch):

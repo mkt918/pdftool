@@ -294,7 +294,6 @@ class _Stage(QWidget):
         super().__init__(parent)
         self.setObjectName("stage")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet("#stage { background: #e5e7eb; }")
         self.left, self.right = left, right
         for v in (left, right):
             v.setParent(self)

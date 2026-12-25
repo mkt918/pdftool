@@ -2,10 +2,11 @@
 
 使い方（PowerShell。Windows の実描画で撮る）:
     $env:QT_QPA_PLATFORM = "windows"
-    .venv/Scripts/python scripts/debug_screens.py 出力先フォルダ [dark]
-150% 表示の確認は QT_SCALE_FACTOR=1.5 も設定する。dark は Windows がダークモードの状況。
+    .venv/Scripts/python scripts/debug_screens.py 出力先フォルダ [light]
+150% 表示の確認は QT_SCALE_FACTOR=1.5 も設定する。light はライト配色（指定しなければダーク）。
 """
 
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -23,17 +24,15 @@ app = QApplication([])
 tmp = Path(tempfile.mkdtemp())
 QSettings.setDefaultFormat(QSettings.Format.IniFormat)
 QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(tmp))
-if "dark" in sys.argv:
-    app.styleHints().setColorScheme(Qt.ColorScheme.Dark)
 from pdftool.ui.theme import apply_theme
 
-apply_theme(app)
+apply_theme(app, "light" if "light" in sys.argv else "dark")
 from PIL import Image, ImageDraw, ImageFont
 from conftest import wait_until
 from pdftool.core.ink import Stroke
 from pdftool.ui.main_window import MainWindow
 
-font = ImageFont.truetype(r"C:\Windows\Fonts\YuGothM.ttc", 60)
+font = ImageFont.truetype(os.environ.get("SCREEN_FONT", r"C:\Windows\Fonts\YuGothM.ttc"), 60)
 imgs = []
 for i in range(8):
     im = Image.new("RGB", (1000, 1414), "white")
@@ -68,36 +67,47 @@ w.open_pdf(src)
 wait_until(lambda: not w.model._pending, 20)
 for _ in range(30):
     wait_until(lambda: False, 0.05)
-export, compress, pageops, finish, batch = w.panels
-names = ["export", "compress", "pageops", "finish", "batch"]
+export, compress, pageops, finish, batch = w.panels[:5]
 w.view.select_rows([1, 2])
-for i, n in enumerate(names):
-    w.tabs.setCurrentIndex(i)
-    grab(w, f"1{i}_{n}")
-# スクロールの下側
-from PySide6.QtWidgets import QScrollArea
-for i, panel in ((2, pageops), (3, finish)):
-    w.tabs.setCurrentIndex(i)
-    for b in (finish.num_box, finish.wm_box, finish.lb_box):
-        b.setChecked(True)
-    area = panel.findChild(QScrollArea)
-    bar = area.verticalScrollBar()
-    app.processEvents()
-    bar.setValue(bar.maximum() // 2)
-    grab(w, f"2{i}_mid")
-    bar.setValue(bar.maximum())
-    grab(w, f"2{i}_bottom")
-    hb = area.horizontalScrollBar()
-    print("  horizontal scroll needed:", names[i], hb.maximum(), "panel width", panel.width(), "content", area.widget().minimumSizeHint().width())
+for i, (n, cid) in enumerate((("export", "panel_export"), ("compress", "panel_compress"),
+                              ("pageops", "panel_pageedit"), ("batch", "panel_batch"),
+                              ("halve", "halve"), ("split", "split"), ("trim", "trim"),
+                              ("number", "stamp_number"), ("watermark", "stamp_watermark"),
+                              ("label", "stamp_label"), ("impose", "impose"))):
+    w.commands.get(cid).action.trigger()
+    grab(w, f"1{i:x}_{n}")
+for b in (finish.num_box, finish.wm_box, finish.lb_box, finish.im_box):
+    b.setChecked(False)
+for i, tab in enumerate(w.ribbon.tab_titles()):
+    w.ribbon.tab_bar.setCurrentIndex(i)
+    grab(w, f"2{i}_ribbon")
+w.ribbon.tab_bar.setCurrentIndex(0)
+# 右上のオプション
+menu = w.options_btn.menu()
+show(menu)
+grab(menu, "25_options")
+menu.hide()
+from pdftool.ui.ribbon_editor import RibbonEditorDialog
+editor = RibbonEditorDialog(w.commands, w.ribbon.layout_data, w)
+show(editor)
+grab(editor, "26_ribbon_editor")
+editor.close()
+from pdftool.ui.update_dialog import UpdateDialog
+upd = UpdateDialog("26.12.25", w)
+show(upd)
+grab(upd, "27_update")
+upd.allow_close()
+upd.close()
 # 小さい画面
 w.resize(960, 600)
-for i in (0, 3, 4):
-    w.tabs.setCurrentIndex(i)
+for i, cid in enumerate(("panel_export", "stamp_number", "panel_batch")):
+    w.commands.get(cid).action.setChecked(False)
+    w.commands.get(cid).action.trigger()
     grab(w, f"3{i}_small")
 print("min size", w.minimumSizeHint().width(), w.minimumSizeHint().height())
 # ビューア
 w.resize(1366, 728)
-w.tabs.setCurrentIndex(0)
+w.act_side.setChecked(False)
 w.act_viewer.setChecked(True)
 vw = w.viewer
 vw.step(1)
@@ -154,7 +164,8 @@ for p in w.findChildren(PagePreviewDialog)[-1:]:
     grab(p, "70_preview")
     p.close()
 # バッチの結果表
-w.tabs.setCurrentIndex(4)
+w.commands.get("panel_batch").action.setChecked(False)
+w.commands.get("panel_batch").action.trigger()
 folder = tmp / "batch"
 folder.mkdir()
 (folder / "とても長い名前の配布資料_第3回_進路ガイダンス_最終版.pdf").write_bytes(src.read_bytes())

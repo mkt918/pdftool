@@ -55,7 +55,7 @@ class UpdateDialog(QDialog):
         lay.addWidget(self.lbl_detail)
         self.lbl_tip = QLabel(NOW_CONNECT)
         self.lbl_tip.setWordWrap(True)
-        self.lbl_tip.setStyleSheet("color: #555;")
+        self.lbl_tip.setProperty("tone", "muted")
         self.lbl_tip.setMinimumHeight(self.fontMetrics().lineSpacing() * 4 + 6)     # 説明文は最大 4 行
         self.lbl_tip.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         lay.addWidget(self.lbl_tip)

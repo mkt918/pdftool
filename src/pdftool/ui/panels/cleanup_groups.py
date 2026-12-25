@@ -114,7 +114,7 @@ class BlankPageGroup(_ScanGroup):
         lay = QVBoxLayout(self)
         hint = QLabel("スキャンした資料の裏白などを見つけて選択します。自動では消しません。")
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #666;")
+        hint.setProperty("tone", "muted")
         lay.addWidget(hint)
 
         row = QHBoxLayout()
@@ -189,7 +189,7 @@ class TrimGroup(_ScanGroup):
             "余白を切り取ります。元の PDF は変わりません。保存・画像書き出し・仕上げに反映されます。"
         )
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #666;")
+        hint.setProperty("tone", "muted")
         lay.addWidget(hint)
         self.target_label = QLabel()
         lay.addWidget(self.target_label)
@@ -221,7 +221,7 @@ class TrimGroup(_ScanGroup):
         lay.addLayout(man_form)
         live = QLabel("手動は、動かすとサムネイルに切り取られる範囲（暗い部分）がすぐ表示されます。")
         live.setWordWrap(True)
-        live.setStyleSheet("color: #666;")
+        live.setProperty("tone", "muted")
         lay.addWidget(live)
 
         self.preview_btn = QPushButton("自動の結果をプレビュー")
@@ -230,6 +230,7 @@ class TrimGroup(_ScanGroup):
         lay.addWidget(self.preview_btn)
         btns = QHBoxLayout()
         self.apply_btn = QPushButton("トリミングを適用")
+        self.apply_btn.setProperty("role", "primary")
         self.apply_btn.clicked.connect(self._apply)
         btns.addWidget(self.apply_btn)
         self.reset_btn = QPushButton("解除")

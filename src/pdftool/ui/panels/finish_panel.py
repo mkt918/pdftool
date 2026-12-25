@@ -147,7 +147,7 @@ class FinishPanel(PanelBase):
             "今の並び・回転・トリミングが反映され、元の PDF は変わりません。"
         )
         intro.setWordWrap(True)
-        intro.setStyleSheet("color: #666;")
+        intro.setProperty("tone", "muted")
         self.intro = intro
         lay.addWidget(intro)
         self.target_label = QLabel()
@@ -166,6 +166,7 @@ class FinishPanel(PanelBase):
         self.preview_btn.clicked.connect(self._preview)
         btns.addWidget(self.preview_btn)
         self.run_btn = QPushButton("新しい PDF として保存")
+        self.run_btn.setProperty("role", "primary")
         self.run_btn.clicked.connect(self._run)
         btns.addWidget(self.run_btn)
         lay.addLayout(btns)
@@ -327,7 +328,7 @@ class FinishPanel(PanelBase):
         note = QLabel("墨消ししたページは画像に置き換わり、下の文字は完全に消えます"
                       "（そのページの文字は選択・検索できなくなります）。")
         note.setWordWrap(True)
-        note.setStyleSheet("color: #666; font-weight: normal;")
+        note.setProperty("tone", "muted")
         v.addWidget(note)
         self.rd_edit_btn = QPushButton("範囲を指定…")
         self.rd_edit_btn.clicked.connect(self._edit_redactions)
@@ -344,7 +345,7 @@ class FinishPanel(PanelBase):
                       "保存した PDF では線が内容の一部になり、あとから消しゴムで消せません。原本は変わりません。"
                       "保存しない書き込みは、文書を閉じると消えます。")
         note.setWordWrap(True)
-        note.setStyleSheet("color: #666; font-weight: normal;")
+        note.setProperty("tone", "muted")
         v.addWidget(note)
         self.ink_label = QLabel()
         v.addWidget(self.ink_label)

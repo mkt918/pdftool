@@ -15,7 +15,6 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLay
 from pdftool.ui.panels.base import PanelBase
 from pdftool.ui.panels.finish_panel import FinishPanel
 from pdftool.ui.panels.pageops_panel import PageOpsPanel
-from pdftool.ui.theme import ACCENT
 from pdftool.ui.widgets import TargetPagesBox
 
 if TYPE_CHECKING:
@@ -28,15 +27,15 @@ def _heading(title: str, note: str) -> QWidget:
     lay.setContentsMargins(0, 8, 0, 2)
     lay.setSpacing(2)
     t = QLabel(title)
-    t.setStyleSheet(f"font-size: 15px; font-weight: bold; color: {ACCENT};")
+    t.setProperty("role", "title")
     lay.addWidget(t)
     n = QLabel(note)
     n.setWordWrap(True)
-    n.setStyleSheet("color: #666;")
+    n.setProperty("tone", "muted")
     lay.addWidget(n)
     line = QFrame()
     line.setFrameShape(QFrame.Shape.HLine)
-    line.setStyleSheet("color: #d1d5db;")
+    line.setProperty("role", "hline")
     lay.addWidget(line)
     return box
 
@@ -52,7 +51,7 @@ class PageEditPanel(PanelBase):
         """
         bar = QWidget()
         lay = QVBoxLayout(bar)
-        lay.setContentsMargins(0, 0, 0, 4)
+        lay.setContentsMargins(10, 0, 10, 4)      # 上の「対象ページ」の枠と左右をそろえる
         lay.setSpacing(4)
         row = QHBoxLayout()
         for b in (finish.preview_btn, finish.run_btn, finish.cancel_btn):
@@ -62,7 +61,7 @@ class PageEditPanel(PanelBase):
         lay.addWidget(finish.status_label)
         line = QFrame()
         line.setFrameShape(QFrame.Shape.HLine)
-        line.setStyleSheet("color: #d1d5db;")
+        line.setProperty("role", "hline")
         lay.addWidget(line)
         return bar
 
@@ -111,6 +110,7 @@ class PageEditPanel(PanelBase):
         lay.addWidget(self.head2)
         lay.addWidget(finish)
         lay.addStretch(1)
+        finish.target_label.setVisible(False)    # 同じ内容が上の「対象ページ」に出るので重ねない
 
         # リボンで選んだ項目だけを出すための、項目ごとの部品の一覧
         po, fi = pageops, finish

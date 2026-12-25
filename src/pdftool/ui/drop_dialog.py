@@ -58,7 +58,7 @@ class DropChoiceDialog(QDialog):
         lay.addLayout(mid)
         self.at_btn.setEnabled(at is not None)
         note = QLabel("該当場所: " + describe_position(at, page_count))
-        note.setStyleSheet("color: #666;")
+        note.setProperty("tone", "muted")
         note.setWordWrap(True)
         lay.addWidget(note)
 

@@ -22,7 +22,7 @@ def test_default_layout_uses_only_registered_commands(win: MainWindow):
 def test_ribbon_shows_tabs_and_buttons(win: MainWindow):
     assert win.ribbon.tab_titles() == ["ホーム", "ページ編集", "書き足し", "マイタブ"]
     assert {"open", "save", "rot_l", "select_none", "panel_export", "panel_compress", "panel_batch"} <= set(win.ribbon.button_ids(0))
-    assert win.ribbon.quick_ids() == ["save", "undo", "redo", "viewer", "side", "ribbon_customize"]
+    assert win.ribbon.quick_ids() == ["save", "undo", "redo", "viewer"]
     assert "表示" not in win.ribbon.tab_titles()                 # 表示まわりは上の常時表示の行にある
 
 
@@ -53,8 +53,12 @@ def test_ribbon_collapse_and_persist(win: MainWindow):
 
 
 def test_widget_commands_live_in_the_ribbon(win: MainWindow):
-    assert win.ribbon.isAncestorOf(win.size_combo) and win.ribbon.isAncestorOf(win.tab_pos_combo)
-    assert win.act_side.isCheckable()
+    # 設定の部品は右上のオプションへ。命令としては残るので「リボンの編集」で並べ直せる
+    assert {"thumb_size", "tab_position"} <= set(win.commands.ids())
+    assert not win.ribbon.isAncestorOf(win.size_combo)
+    win.apply_ribbon_layout({"quick": ["thumb_size"], "tabs": default_layout()["tabs"]})
+    assert win.ribbon.isAncestorOf(win.size_combo)
+    assert "side" not in win.commands.ids()          # 「パネルを表示」ボタンは置かない
 
 
 def test_sanitize_drops_unknown_and_broken():

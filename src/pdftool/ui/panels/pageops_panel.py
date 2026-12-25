@@ -189,6 +189,7 @@ class PageOpsPanel(PanelBase):
         self.halve_preview_check.toggled.connect(self._refresh_overlay)
         halve_lay.addWidget(self.halve_preview_check)
         self.halve_selected_btn = QPushButton("選択ページを分ける")
+        self.halve_selected_btn.setProperty("role", "primary")
         self.halve_selected_btn.clicked.connect(lambda: self._halve(selected=True))
         halve_lay.addWidget(self.halve_selected_btn)
         self.halve_all_btn = QPushButton("全ページを分ける")

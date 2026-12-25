@@ -30,13 +30,15 @@ SETTINGS_KEY = "ribbon_layout_v2"      # v1（表示タブのある旧配置）�
 SEPARATOR = "|"                        # 並びの中の縦線（命令ではない）
 COLLAPSED_KEY = "ribbon_collapsed"
 REVISION_KEY = "ribbon_layout_rev"     # 保存済みの並びに反映した初期配置の版
-REVISION = 3                           # 3: 書き出しの 3 つをホームへ移し、書き足しに「挿入」を追加
+REVISION = 4                           # 3: 書き出しの 3 つをホームへ移し、書き足しに「挿入」を追加
+                                       # 4: 設定の 3 つを右上のオプションへ移し、パネル表示ボタンを廃止
+_REMOVED_FROM_QUICK = ("thumb_size", "tab_position", "ribbon_customize", "side")   # side はボタンを廃止
 _MOVED_TO_HOME = ("panel_export", "panel_compress", "panel_batch")
 _INSERT_ITEMS = ("ins_text", "ins_shape", "ins_image")
 
 DEFAULT_LAYOUT: dict = {
     # 1 行目は常に見える（どのタブを開いていても）。表示まわりの操作もここに置く
-    "quick": ["save", "undo", "redo", "|", "viewer", "side", "|", "thumb_size", "tab_position", "|", "ribbon_customize"],
+    "quick": ["save", "undo", "redo", "|", "viewer"],
     "tabs": [
         {"title": "ホーム", "groups": [
             {"title": "ファイル", "items": ["open", "append", "save", "close_tab"]},
@@ -87,9 +89,18 @@ def sanitize_layout(data, known: set[str]) -> dict | None:
     return {"quick": quick, "tabs": tabs}
 
 
-def upgrade_layout(layout: dict) -> dict:
-    """編集して保存してある並びに、v0.8 の初期配置の変更を一度だけ反映する。"""
+def upgrade_layout(layout: dict, rev: int = 0) -> dict:
+    """編集して保存してある並びに、rev より後の初期配置の変更を一度だけ反映する。"""
     layout = copy.deepcopy(layout)
+    if rev < 4:
+        quick = [i for i in layout.get("quick", []) if i not in _REMOVED_FROM_QUICK]
+        # 抜いた跡の縦線（連続・端）を片づける
+        quick = [i for n, i in enumerate(quick) if i != SEPARATOR or (n and quick[n - 1] != SEPARATOR)]
+        while quick and quick[-1] == SEPARATOR:
+            quick.pop()
+        layout["quick"] = quick
+    if rev >= 3:
+        return layout
     tabs = {t["title"]: t for t in layout["tabs"]}
     home, old, extra = tabs.get("ホーム"), tabs.get("書き出し"), tabs.get("書き足し")
     used = {i for t in layout["tabs"] for g in t["groups"] for i in g["items"]}
@@ -120,8 +131,9 @@ def load_layout(settings, known: set[str]) -> dict:
         except (ValueError, TypeError):
             lay = None
         if lay is not None:
-            if int(settings.value(REVISION_KEY, 0) or 0) < REVISION:
-                lay = sanitize_layout(upgrade_layout(lay), known) or lay
+            rev = int(settings.value(REVISION_KEY, 0) or 0)
+            if rev < REVISION:
+                lay = sanitize_layout(upgrade_layout(lay, rev), known) or lay
                 save_layout(settings, lay)
             return lay
     return sanitize_layout(default_layout(), known) or default_layout()
@@ -154,29 +166,17 @@ class RibbonBar(QWidget):
         self.layout_data = layout
         self.setObjectName("ribbon")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(
-            # 暗い配色（Office のダークモード風）。ボタンは明るい文字、選択中は青、押せないものは暗い灰色
-            "#ribbon { background: #2b2d31; }"
-            "#ribbon QLabel { background: transparent; }"
-            "#ribbonPage { background: #3a3c42; border-radius: 6px; }"
-            "#ribbon QToolButton { color: #f3f4f6; background: transparent; padding: 4px 8px; border: 1px solid transparent;"
-            " border-radius: 5px; }"
-            "#ribbon QToolButton:hover { background: #4b4e56; border-color: #5b5f69; }"
-            "#ribbon QToolButton:pressed { background: #55596a; }"
-            "#ribbon QToolButton:checked { background: #1e3a8a; border-color: #3b82f6; }"
-            "#ribbon QToolButton:disabled { color: #7b8089; }"
-            "#ribbonTabs::tab { color: #c9ccd3; background: transparent; padding: 6px 14px; margin-right: 2px; border: none;"
-            " border-bottom: 2px solid transparent; }"
-            "#ribbonTabs::tab:hover { color: #ffffff; }"
-            "#ribbonTabs::tab:selected { color: #ffffff; border-bottom: 2px solid #60a5fa; }"
-        )
         outer = QVBoxLayout(self)
         outer.setContentsMargins(6, 2, 6, 2)
         outer.setSpacing(0)
         # 1 行目: クイックアクセス
         self.quick_row = QHBoxLayout()
         self.quick_row.setSpacing(2)
-        outer.addLayout(self.quick_row)
+        top = QHBoxLayout()
+        top.addLayout(self.quick_row, 1)
+        self.corner = QHBoxLayout()                 # 右上の固定の部品（オプション）。並びの作り直しでは消えない
+        top.addLayout(self.corner)
+        outer.addLayout(top)
         # 2 行目: タブ + 折りたたみ
         tab_row = QHBoxLayout()
         self.tab_bar = _FullTabBar()
@@ -189,7 +189,6 @@ class RibbonBar(QWidget):
         tab_row.addStretch(1)
         self.collapse_btn = QToolButton()
         self.collapse_btn.setAutoRaise(True)
-        self.collapse_btn.setStyleSheet("color: #f3f4f6;")
         self.collapse_btn.setToolTip("リボンを折りたたむ／広げる")
         self.collapse_btn.clicked.connect(lambda: self.set_collapsed(not self.collapsed))
         tab_row.addWidget(self.collapse_btn)
@@ -212,7 +211,7 @@ class RibbonBar(QWidget):
         if cid == SEPARATOR:
             sep = QFrame()
             sep.setFrameShape(QFrame.Shape.VLine)
-            sep.setStyleSheet("color: #55585f;")
+            sep.setObjectName("ribbonSep")
             return sep
         cmd = self.registry.get(cid)
         if cmd is None:
@@ -228,7 +227,7 @@ class RibbonBar(QWidget):
                 v.setContentsMargins(4, 2, 4, 2)
                 v.setSpacing(0)
             cap = QLabel(cmd.text)
-            cap.setStyleSheet("color: #c9ccd3; font-size: 11px;")
+            cap.setObjectName("ribbonCaption")
             v.addWidget(cap)
             v.addWidget(cmd.widget)
             cmd.widget.show()
@@ -311,12 +310,12 @@ class RibbonBar(QWidget):
                 row.addWidget(w)
         if not group["items"]:                      # 空のグループでも、あることと入れ方が分かるように
             hint = QLabel("「リボンの編集」でボタンを追加")
-            hint.setStyleSheet("color: #9ca3af; padding: 18px 8px;")
+            hint.setObjectName("ribbonHint")
             row.addWidget(hint)
         v.addLayout(row)
         cap = QLabel(group["title"])
         cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        cap.setStyleSheet("color: #c9ccd3; font-size: 11px;")
+        cap.setObjectName("ribbonCaption")
         v.addWidget(cap)
         outer = QFrame()
         h = QHBoxLayout(outer)
@@ -325,9 +324,12 @@ class RibbonBar(QWidget):
         h.addWidget(frame)
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.VLine)
-        sep.setStyleSheet("color: #55585f;")
+        sep.setObjectName("ribbonSep")
         h.addWidget(sep)
         return outer
+
+    def set_corner(self, widget: QWidget) -> None:
+        self.corner.addWidget(widget, 0, Qt.AlignmentFlag.AlignTop)
 
     # -- 折りたたみ -----------------------------------------------------------
     def set_collapsed(self, on: bool) -> None:

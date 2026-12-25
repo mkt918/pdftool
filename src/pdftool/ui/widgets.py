@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from pdftool.ui import theme
 
 
 class SliderSpin(QWidget):
@@ -116,7 +117,7 @@ class OverflowBar(QWidget):
     def add_separator(self) -> QWidget:
         sep = QFrame()
         sep.setFixedSize(1, 20)
-        sep.setStyleSheet("background: #e5e7eb; border: none;")
+        sep.setProperty("role", "vsep")
         sep.setProperty("separator", True)
         self.add(sep)
         return sep
@@ -232,7 +233,7 @@ class TargetPagesBox(QGroupBox):
         lay.addLayout(row)
         self.label = QLabel()
         self.label.setWordWrap(True)
-        self.label.setStyleSheet("color: #666;")
+        self.label.setProperty("tone", "muted")
         lay.addWidget(self.label)
 
         self.combo.currentIndexChanged.connect(self._on_mode_changed)
@@ -265,7 +266,7 @@ class TargetPagesBox(QGroupBox):
             rows = self.window_.view.selected_rows() if has else []
         self.select_all_btn.setEnabled(has)
         self.select_none_btn.setEnabled(has and bool(rows))
-        self.label.setStyleSheet("color: #666;")
+        self.label.setProperty("tone", "muted")
         if not has:
             self.label.setText("PDF を開くと使えます")
         elif rows:
@@ -299,7 +300,7 @@ class TargetPagesBox(QGroupBox):
         try:
             rows = parse_page_spec(text, len(pl))
         except ValueError as e:
-            self.label.setStyleSheet("color: #b00;")
+            theme.set_tone(self.label, "error")
             self.label.setText(str(e))
             return
         self._applying = True

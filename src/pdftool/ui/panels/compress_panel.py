@@ -52,11 +52,11 @@ class CompressPanel(PanelBase):
 
         self.warning = QLabel()
         self.warning.setWordWrap(True)
-        self.warning.setStyleSheet("color:#b00;")
+        self.warning.setProperty("tone", "error")
         lay.addWidget(self.warning)
         self.note = QLabel()                    # 編集した文書では、圧縮の対象が画面の並びと違うことを知らせる
         self.note.setWordWrap(True)
-        self.note.setStyleSheet("color: #92400e; background: #fef3c7; border-radius: 6px; padding: 6px 8px;")
+        self.note.setProperty("tone", "warn")
         self.note.setVisible(False)
         lay.addWidget(self.note)
         self._seen_list = None
@@ -97,6 +97,7 @@ class CompressPanel(PanelBase):
 
         btn_row = QHBoxLayout()
         self.run_btn = QPushButton("圧縮を実行")
+        self.run_btn.setProperty("role", "primary")
         self.run_btn.clicked.connect(self._run)
         btn_row.addWidget(self.run_btn)
         self.cancel_btn = QPushButton("キャンセル")

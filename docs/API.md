@@ -929,3 +929,15 @@ draw_marks(writer, page, marks)
   `finish_editing()`。保存・タブ切替の前に `finish_editing()` を呼ぶ。
 - `MainWindow.save_dialog` は書き込みも含めて保存する。
 - リボン: `ins_text` / `ins_shape` / `ins_image`。保存済みの並びは `upgrade_layout()` が一度だけ直す（設定 `ribbon_layout_rev`）。
+
+---
+
+## 配色・タイトルバー・オプション
+
+- `ui/theme.py`: `apply_theme(app, mode="dark")` / `set_mode(app, mode)` / `mode()` / `color(name)` / `set_tone(widget, tone)` / `saved_mode(settings)`。
+  配色は `PALETTES["dark" | "light"]`、設定キーは `theme_mode`。部品は色を直接持たず、動的プロパティ
+  `tone`（muted / error / ok / warn）と `role`（title / primary / hline / vsep）で指定する。
+- `ui/titlebar.py`: `apply(window, dark=, caption=, text=)`（Windows の DWM。ほかの OS では何もしない）。
+- `MainWindow.options_btn`（右上の歯車）/ `set_theme_mode(mode)`。`thumb_size`・`tab_position`・`ribbon_customize` は
+  オプションへ移した（命令は残り、「リボンの編集」で並べ直せる）。
+- 「パネルを表示／隠す」ボタンと命令 `side` は廃止。`MainWindow.act_side` は開閉状態（Ctrl+B・パネルの ✕）として残る。
