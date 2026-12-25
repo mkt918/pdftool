@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import traceback
@@ -10,6 +11,25 @@ from pathlib import Path
 
 def _log_path() -> Path:
     return Path(tempfile.gettempdir()) / "pdftool_error.log"
+
+
+def _cancel_requested() -> bool:
+    """起動中画面の×が押されたか（1 ファイル版。pdftool_onefile.spec が目印ファイルを置く）。目印は消す。"""
+    try:
+        (Path(tempfile.gettempdir()) / f"relier_cancel_{os.getppid()}").unlink()
+    except OSError:
+        return False
+    return True
+
+
+def _splash_progress(percent: int) -> None:
+    """起動中画面の進捗ゲージを進める。"""
+    try:
+        import pyi_splash
+
+        pyi_splash.update_text(f"@{percent}")
+    except Exception:  # noqa: BLE001 — 起動中画面が無い
+        pass
 
 
 def _close_splash() -> None:
@@ -52,6 +72,9 @@ def _install_excepthook() -> None:
 def main(argv: list[str] | None = None) -> int:
     _install_excepthook()
     argv = list(sys.argv[1:] if argv is None else argv)
+    if _cancel_requested():
+        return 0
+    _splash_progress(92)
     from PySide6.QtWidgets import QApplication
 
     from pdftool.core.images import is_image
@@ -62,7 +85,12 @@ def main(argv: list[str] | None = None) -> int:
     from pdftool.ui.theme import apply_theme
 
     apply_theme(app)
+    _splash_progress(96)
     win = MainWindow()
+    if _cancel_requested():
+        win.close()
+        return 0
+    _splash_progress(100)
     win.show()
     app.processEvents()          # 画面を描いてから起動中の表示を消す
     _close_splash()
