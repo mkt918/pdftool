@@ -4,8 +4,9 @@
 
 出力:
     assets/splash.png         最初に出る静止画（640x360）
-    assets/splash_frames.png  アニメーションの全コマ（30 コマ/秒）を縦に並べた画像。全体を繰り返す
-場面は SCENES の順に短く切り替わる。書体: Montserrat（SIL Open Font License）。
+    assets/splash_frames.png  アニメーションの全コマ（30 コマ/秒）を縦に並べた画像
+    assets/splash_close*.png  ×ボタン
+場面は SCENES の順で、起動の進み具合に合わせて切り替わる（pdftool_onefile.spec）。書体: Montserrat（SIL Open Font License）。
 """
 
 from __future__ import annotations
@@ -103,11 +104,11 @@ class Art:
 
     # -- どの場面にも置く細かい飾り ------------------------------------------------
     def chrome(self, c: Canvas, n: int, color):
-        for x, y, dx, dy in ((18, 18, 1, 1), (622, 18, -1, 1), (18, 342, 1, -1), (622, 342, -1, -1)):
+        # 右上は×ボタン、下端は進捗ゲージを起動時に重ねるので空けておく
+        for x, y, dx, dy in ((18, 18, 1, 1), (18, 342, 1, -1), (622, 342, -1, -1)):
             c.line(x, y, x + 12 * dx, y, color, 1.5)
             c.line(x, y, x, y + 12 * dy, color, 1.5)
         self.text(c, 38, 24, "RELIER", 600, 8, color, track=3, anchor="l")
-        self.text(c, 602, 24, f"{n // 30:02d}:{n % 30:02d}", 600, 8, color, track=2, anchor="r")
         self.text(c, 38, 337, "PDF UTILITY", 600, 8, color, track=3, anchor="l")
         for i in range(12):               # 右下の小さな目盛りが順に伸び縮みする
             h = 3 + 6 * abs(math.sin(n * 0.18 + i * 0.7))
@@ -256,6 +257,17 @@ def last_frame(art: Art) -> Image.Image:
     return c.img
 
 
+def close_button(fill) -> Image.Image:
+    """右上の×ボタン（背景が透けた丸）。"""
+    k = 8
+    img = Image.new("RGBA", (28 * k, 28 * k), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.ellipse([0, 0, 28 * k - 1, 28 * k - 1], fill=fill + (255,))
+    for a, b in (((9, 9), (19, 19)), ((19, 9), (9, 19))):
+        d.line([a[0] * k, a[1] * k, b[0] * k, b[1] * k], fill=PAPER + (255,), width=2 * k)
+    return img.resize((28, 28), Image.LANCZOS)
+
+
 def main() -> None:
     frames = render(Art(Path(sys.argv[1])))
     sheet = Image.new("RGB", (W, H * len(frames)))
@@ -264,6 +276,8 @@ def main() -> None:
     assets = Path(__file__).resolve().parents[1] / "assets"
     Image.new("RGB", (W, H), INK).save(assets / "splash.png", optimize=True)
     sheet.save(assets / "splash_frames.png", optimize=True)
+    close_button((58, 58, 66)).save(assets / "splash_close.png")
+    close_button(RED).save(assets / "splash_close_hover.png")
     if len(sys.argv) > 2:
         frames[0].save(sys.argv[2], save_all=True, append_images=frames[1:], duration=33, loop=0)
 
