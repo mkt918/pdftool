@@ -63,6 +63,7 @@ from pdftool.ui.ribbon import (
 from pdftool.ui.ribbon_editor import RibbonEditorDialog
 from pdftool.ui.update_dialog import UpdateDialog
 from pdftool.ui.drop_dialog import DropChoice, DropChoiceDialog
+from pdftool.ui.history_drawer import HistoryDrawer
 from pdftool.ui.panels.base import PanelBase
 from pdftool.ui.preview_dialog import PagePreviewDialog
 from pdftool.ui.panels.batch_panel import BatchPanel
@@ -74,7 +75,7 @@ from pdftool.ui.panels.pageops_panel import PageOpsPanel
 from pdftool.ui.session import DocumentSession
 from pdftool.ui.viewer import ViewerWidget
 from pdftool.ui.thumbnail_view import THUMB_SIZES, ThumbnailModel, ThumbnailView
-from pdftool.utils import updater
+from pdftool.utils import recent, tempfiles, updater
 from pdftool.utils.gs_locator import find_ghostscript, ghostscript_version
 from pdftool.utils.worker import ThumbnailWorker, Worker, pil_to_qimage
 from pdftool.ui import theme
@@ -204,6 +205,9 @@ class MainWindow(QMainWindow):
 
         self._build_toolbar()
         self._build_statusbar()
+        # 開いたファイルの履歴（左から出るドロワー）。ウィンドウ全体に重ねるので最後に作る
+        self.history_drawer = HistoryDrawer(self)
+        self.history_drawer.file_chosen.connect(self.open_recent)
         self._workers: list[Worker] = []   # 実行中ワーカーの参照保持（GC 防止）
         self._bg_workers: list[Worker] = []   # ビューアの先読み描画（終了確認の対象外）
         self._closing = False
@@ -355,6 +359,7 @@ class MainWindow(QMainWindow):
         self.act_viewer.setToolTip(self.act_viewer.statusTip())
         self.act_viewer.toggled.connect(self._set_viewer_mode)
         self.commands.add_action("viewer", self.act_viewer)
+        self.act_history = act("history", "履歴", self.show_history, "Ctrl+H", "開いたファイルの履歴を出す（Ctrl+H）")
         # 右端のパネルの開閉状態。ボタンは置かず、リボンの各項目とパネルの ✕（Ctrl+B）で開け閉めする
         self.act_side = QAction("パネルの表示", self)
         self.act_side.setCheckable(True)
@@ -944,6 +949,31 @@ class MainWindow(QMainWindow):
         if n > 1:
             self.doc_tabs.setCurrentIndex((self.doc_tabs.currentIndex() + step) % n)
 
+    # ------------------------------------------------------------------
+    # 開いたファイルの履歴
+    # ------------------------------------------------------------------
+    def recent_files(self) -> list[tuple[Path, str]]:
+        return recent.loads(self.settings.value(recent.KEY, ""))
+
+    def _remember_file(self, path: Path) -> None:
+        """開けたファイルを履歴の先頭へ。画像から作った一時 PDF は、元の画像の名前で残す。"""
+        entries = recent.add(self.recent_files(), tempfiles.origin_of(path))
+        self.settings.setValue(recent.KEY, recent.dumps(entries))
+
+    def show_history(self) -> None:
+        self.history_drawer.open_drawer(self.recent_files())
+
+    def open_recent(self, path: Path) -> None:
+        """履歴から開く。そのファイルだけのタブがあれば切り替え、なければ新しいタブで開く。"""
+        key = os.path.normcase(os.path.abspath(path))
+        for i, s in enumerate(self.sessions):
+            sources = [os.path.normcase(os.path.abspath(tempfiles.origin_of(p))) for p in s.page_list.sources]
+            if sources == [key]:
+                self.doc_tabs.setCurrentIndex(i)
+                self._remember_file(path)
+                return
+        self.open_files([path])
+
     def open_pdf(self, path: Path | str) -> bool:
         """表示中のタブの文書を path に置き換える（未保存なら確認）。何も開いていなければ新しいタブで開く。"""
         path = Path(path)
@@ -955,6 +985,7 @@ class MainWindow(QMainWindow):
             return False
         if password:
             self.model.set_password(path, password)
+        self._remember_file(path)
         if self.sessions_current is None:
             self._add_session(pl)
             return True
@@ -973,6 +1004,7 @@ class MainWindow(QMainWindow):
             return False
         if password:
             self.model.set_password(path, password)
+        self._remember_file(path)
         self._add_session(pl)
         return True
 
@@ -981,6 +1013,8 @@ class MainWindow(QMainWindow):
         if self.page_list is None:
             return self.open_pdf(path)
         n, password = self._load_with_password(lambda pw: self.model.append_pdf(path, pw), path)
+        if n is not None:
+            self._remember_file(path)
         return n is not None
 
     def insert_pdfs(self, paths: list[Path], at: int) -> int:
@@ -996,6 +1030,7 @@ class MainWindow(QMainWindow):
             n, _pw = self._load_with_password(lambda pw, p=path, a=at: self.model.insert_pdf(p, a, pw), path)
             if n is None:
                 break
+            self._remember_file(path)
             at += n
         total = at - start
         if total:
@@ -1408,6 +1443,7 @@ class MainWindow(QMainWindow):
         # サムネイル以外（余白・タブ等）へのドロップ。開いていれば選ばせる（挿入位置は「該当場所」なし）
         e.setDropAction(Qt.DropAction.CopyAction)     # Move を返すと元ファイルが消される
         e.accept()
+        self.history_drawer.close_drawer()
         self._on_drop_event(paths, None)
 
     def showEvent(self, e) -> None:

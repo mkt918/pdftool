@@ -55,7 +55,7 @@ def test_saved_layout_moves_settings_into_options(win: MainWindow, tmp_path):
     settings.setValue(SETTINGS_KEY, json.dumps(old, ensure_ascii=False))
     settings.setValue("ribbon_layout_rev", 3)
     lay = load_layout(settings, set(win.commands.ids()))
-    assert lay["quick"] == ["save", "|", "viewer"]
+    assert lay["quick"] == ["save", "|", "viewer", "history"]        # 「履歴」は足される
     assert lay["tabs"][0]["groups"] == old["tabs"][0]["groups"]      # 利用者が外した「挿入」は戻さない
 
 

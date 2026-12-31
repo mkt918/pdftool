@@ -269,6 +269,18 @@ QPushButton[role="primary"] { background: $accent; color: #ffffff; border-color:
 QPushButton[role="primary"]:hover { background: $accent_hover; }
 QPushButton[role="primary"]:disabled { background: $card; color: $disabled; border-color: $line; }
 
+/* 履歴のドロワー（左から出るので、右側の角だけ丸める） */
+#historyPanel {
+    background: $card; border-right: 1px solid $border;
+    border-top-right-radius: 10px; border-bottom-right-radius: 10px;
+}
+#historyPanel QPushButton { padding: 4px 10px; }
+#historyPanel QPushButton:focus { border-color: $accent; }
+#historyList { background: transparent; border: none; padding: 0; }
+#historyList::item { color: $text; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; }
+#historyList::item:hover { background: $hover; }
+#historyList::item:selected { background: $accent_soft; border-color: $accent; color: $text; }
+
 /* 文書タブの ✕ */
 QTabBar::close-button { image: url($close); subcontrol-position: right; width: 14px; height: 14px; }
 QTabBar::close-button:hover { image: url($close_hover); }

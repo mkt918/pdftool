@@ -941,3 +941,11 @@ draw_marks(writer, page, marks)
 - `MainWindow.options_btn`（右上の歯車）/ `set_theme_mode(mode)`。`thumb_size`・`tab_position`・`ribbon_customize` は
   オプションへ移した（命令は残り、「リボンの編集」で並べ直せる）。
 - 「パネルを表示／隠す」ボタンと命令 `side` は廃止。`MainWindow.act_side` は開閉状態（Ctrl+B・パネルの ✕）として残る。
+
+---
+
+## 開いたファイルの履歴
+
+- `utils/recent.py`: `add(entries, path, when=None)` / `dumps` / `loads`。設定キーは `recent_files`、50 件まで。
+- `ui/history_drawer.py`: `HistoryDrawer(window)` — `open_drawer(entries)` / `close_drawer()` / `is_open` / `file_chosen(Path)`。
+- `MainWindow.show_history()` / `open_recent(path)`。リボンの命令は `history`（Ctrl+H）。
