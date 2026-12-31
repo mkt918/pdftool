@@ -281,6 +281,14 @@ QPushButton[role="primary"]:disabled { background: $card; color: $disabled; bord
 #historyList::item:hover { background: $hover; }
 #historyList::item:selected { background: $accent_soft; border-color: $accent; color: $text; }
 
+/* 何も開いていないときの「最近のファイル」 */
+QPushButton[role="recent"] { text-align: left; padding: 6px 12px; }
+
+/* 下に数秒出る知らせ */
+#toast { background: $card; border: 1px solid $accent; border-radius: 10px; }
+#toast QPushButton { padding: 4px 12px; }
+#toast QPushButton[role="toastClose"] { background: transparent; border: none; padding: 4px 8px; }
+
 /* 文書タブの ✕ */
 QTabBar::close-button { image: url($close); subcontrol-position: right; width: 14px; height: 14px; }
 QTabBar::close-button:hover { image: url($close_hover); }

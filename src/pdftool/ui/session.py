@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from pdftool.core.pageops import PageList
 
@@ -19,6 +20,7 @@ class DocumentSession:
     marks: tuple | None = None                            # 退避中の墨消し指定（FinishPanel.export_marks_state）
     undo_kinds: list[str] = field(default_factory=list)   # 元に戻す履歴: 何を直したか（"pages" / "ink" / "marks"）の古い順
     redo_kinds: list[str] = field(default_factory=list)   # 戻した分（やり直し用）
+    saved_path: Path | None = None                        # 最後に「保存」したファイル（次の起動で開き直す先）
 
     def display_name(self) -> str:
         """タブの見出し: 先頭のファイル名（結合していれば「ほか N 件」）。"""

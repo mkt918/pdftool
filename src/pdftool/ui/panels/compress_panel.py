@@ -33,11 +33,21 @@ from pdftool.core.compress import (
     compress_to_target,
     format_size,
 )
+from pdftool.core.document import PdfDocument, PdfError
+from pdftool.ui.compare_dialog import RENDER_DPI, CompareDialog
 from pdftool.ui.panels.base import PanelBase
 from pdftool.utils.tempfiles import origin_of
+from pdftool.utils.worker import pil_to_qimage
 
 if TYPE_CHECKING:
     from pdftool.ui.main_window import MainWindow
+
+
+def _render_pair(src: Path, password: str | None, out: Path, row: int):
+    """同じページの (圧縮前, 圧縮後) の画像（ワーカースレッドで呼ぶ）。"""
+    with PdfDocument(src, password=password) as a, PdfDocument(out) as b:
+        return (pil_to_qimage(a.render_page(row, dpi=RENDER_DPI)),
+                pil_to_qimage(b.render_page(row, dpi=RENDER_DPI)))
 
 
 class CompressPanel(PanelBase):
@@ -47,6 +57,8 @@ class CompressPanel(PanelBase):
         super().__init__(window, parent)
         self._worker = None
         self._last_output: Path | None = None
+        self._compare_src: Path | None = None
+        self._compare_sizes = ("", "")
 
         lay = QVBoxLayout(self)
 
@@ -115,6 +127,11 @@ class CompressPanel(PanelBase):
         self.status_label.setWordWrap(True)
         lay.addWidget(self.status_label)
 
+        self.compare_btn = QPushButton("圧縮前後を見比べる")
+        self.compare_btn.setVisible(False)
+        self.compare_btn.clicked.connect(self._compare)
+        lay.addWidget(self.compare_btn)
+
         self.open_folder_btn = QPushButton("出力フォルダを開く")
         self.open_folder_btn.setVisible(False)
         self.open_folder_btn.clicked.connect(self._open_output_folder)
@@ -182,6 +199,8 @@ class CompressPanel(PanelBase):
         self.run_btn.setEnabled(False)
         self.cancel_btn.setEnabled(True)
         self.open_folder_btn.setVisible(False)
+        self.compare_btn.setVisible(False)
+        self._compare_src = src
         self.progress.setVisible(True)
         self.progress.setValue(0)
         self.status_label.setText("圧縮を開始します…")
@@ -219,6 +238,8 @@ class CompressPanel(PanelBase):
         self._reset_running_state()
         self._last_output = result.output_path
         self.open_folder_btn.setVisible(True)
+        self.compare_btn.setVisible(True)
+        self._compare_sizes = (format_size(result.original_size), format_size(result.output_size))
         msg = (
             f"完了: {format_size(result.original_size)} → {format_size(result.output_size)}"
             f"（{result.ratio:.0%}）/ {result.params.describe()} / {result.trials} 試行\n"
@@ -237,6 +258,24 @@ class CompressPanel(PanelBase):
     def _on_cancelled(self, _partial=None) -> None:
         self._reset_running_state()
         self.status_label.setText("キャンセルしました")
+
+    def _compare(self) -> None:
+        """圧縮前と圧縮後の同じページを並べて見る（画質の確認）。"""
+        src, out = self._compare_src, self._last_output
+        if src is None or out is None:
+            return
+        password = self.window_.password_for(src)
+        try:
+            with PdfDocument(out) as doc:
+                count = doc.page_count
+        except PdfError as e:
+            self.window_.show_error(e.message)
+            return
+
+        def request(row: int, on_ready) -> None:
+            self.window_.run_worker(_render_pair, src, password, out, row, on_finished=on_ready, background=True)
+
+        CompareDialog(count, request, *self._compare_sizes, parent=self.window_).show()
 
     def _open_output_folder(self) -> None:
         if self._last_output:

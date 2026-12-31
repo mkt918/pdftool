@@ -696,6 +696,8 @@ class FinishPanel(PanelBase):
         self.status_label.setText(text)
         if saved_inks:
             self._notify_ink_saved(out, complete)
+        else:
+            self.window_.notify_saved(out)
 
     def _notify_ink_saved(self, out: Path, complete: bool = True) -> None:
         """書き込みを保存したことを、見逃さないようにダイアログでも知らせる（操作を止めない）。"""
