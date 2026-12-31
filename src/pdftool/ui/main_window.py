@@ -141,6 +141,7 @@ class MainWindow(QMainWindow):
         self.viewer.row_changed.connect(self._on_viewer_rows)
         self.viewer.exit_requested.connect(lambda: self.act_viewer.setChecked(False))
         self.viewer.save_ink_requested.connect(self._save_ink)
+        self.viewer.immersive_requested.connect(self._set_immersive)
         self.viewer.ink_changed.connect(lambda: [p.on_ink_changed() for p in self.panels])
         self.viewer.ink_edited.connect(lambda: self._record_edit("ink"))
         self.viewer.ink_undone.connect(self._on_viewer_ink_undone)
@@ -324,7 +325,7 @@ class MainWindow(QMainWindow):
                closer=lambda: finish.im_box.setChecked(False), needs_doc=True)
         act("redact", "墨消し…", lambda: (self._open_section("redact", "墨消し"), finish._edit_redactions()), None,
             "黒塗りする範囲を指定する", needs_doc=True)
-        toggle("ink", "書き込み", lambda: (self._open_section("ink", "書き込み"), self.act_viewer.setChecked(True)),
+        toggle("ink", "書き込み", lambda: (self._open_section("ink", "書き込み"), self._open_edit_viewer()),
                "ビューアでペン・蛍光ペンを使う／やめる", needs_doc=True)
         act("finish_preview", "プレビュー", lambda: (self._open_section("finish_all", "書き足して保存"), finish._preview()),
             None, "仕上がりを確認する（ファイルは作りません）", needs_doc=True)
@@ -467,7 +468,7 @@ class MainWindow(QMainWindow):
     # 図形・文字・画像の挿入
     # ------------------------------------------------------------------
     def _start_insert(self, kind: str) -> None:
-        self.act_viewer.setChecked(True)
+        self._open_edit_viewer()
         if self.act_viewer.isChecked():
             self.viewer.start_place(kind)
             self.viewer.setFocus()
@@ -486,7 +487,7 @@ class MainWindow(QMainWindow):
         def loaded(blob) -> None:
             if self.sessions_current is not session:       # 読み込み中にタブを替えた
                 return
-            self.act_viewer.setChecked(True)
+            self._open_edit_viewer()
             self.viewer.insert_image(blob)
             self.viewer.setFocus()
 
@@ -528,7 +529,7 @@ class MainWindow(QMainWindow):
             a.blockSignals(False)
 
     def _on_side_toggled(self, shown: bool) -> None:
-        self.side_panel.setVisible(shown)
+        self.side_panel.setVisible(shown and not self.viewer.immersive)     # 全画面中は出さない（戻るときに出る）
         if not shown:
             self._open_cmd = None
         self._sync_toggles()
@@ -546,6 +547,9 @@ class MainWindow(QMainWindow):
         self.btn_update.clicked.connect(self._start_update)
         self._update_info: updater.UpdateInfo | None = None
         self._viewer_start: int | None = None     # ダブルクリックで開くときのページ（None なら選択の先頭）
+        self._viewer_edit = False                  # True: 全画面にせず、ツール行のあるビューアを開く（挿入・書き込みの入口）
+        self._pre_immersive_state = Qt.WindowState.WindowNoState
+        self._pre_immersive_hidden: list[QWidget] = []
         self._checks_before_viewer: set | None = None   # ビューアを開く前の、画像書き出し用のチェック
         sb.addPermanentWidget(self.btn_update)
         sb.addPermanentWidget(self.lbl_gs)
@@ -1281,8 +1285,10 @@ class MainWindow(QMainWindow):
             start = self._viewer_start if self._viewer_start is not None else (rows[0] if rows else 0)
             self.viewer.set_refs(list(pl.pages), start)
             self.left_stack.setCurrentWidget(self.viewer)
+            self._set_immersive(not self._viewer_edit)
             self.viewer.setFocus()
         else:
+            self._set_immersive(False)
             rows = self.view.selected_rows()
             self.left_stack.setCurrentWidget(self.view)
             keys, self._checks_before_viewer = self._checks_before_viewer, None
@@ -1291,6 +1297,37 @@ class MainWindow(QMainWindow):
             if rows:
                 self.view.scrollTo(self.model.index(rows[0]))
             self.view.setFocus()
+
+    def _open_edit_viewer(self) -> None:
+        """挿入・書き込みの入口: 全画面ではなく、ツール行のあるビューアにする。"""
+        if self.act_viewer.isChecked():
+            self._set_immersive(False)
+            return
+        self._viewer_edit = True
+        self.act_viewer.setChecked(True)
+        self._viewer_edit = False
+
+    def _set_immersive(self, on: bool) -> None:
+        """ビューアの全画面: リボン・文書タブ・右パネル・ステータスバーを隠して、窓を画面いっぱいにする。"""
+        if on == self.viewer.immersive:
+            return
+        self.viewer.set_immersive(on)
+        if on:
+            self._pre_immersive_state = self.windowState()
+            parts = (self.ribbon, self.statusBar(), self.doc_tabs, self.side_panel)
+            self._pre_immersive_hidden = [w for w in parts if not w.isHidden()]
+            for w in self._pre_immersive_hidden:
+                w.hide()
+            self.showFullScreen()
+        else:
+            for w in self._pre_immersive_hidden:
+                if w is not self.side_panel and w is not self.doc_tabs:
+                    w.show()
+            self._pre_immersive_hidden = []
+            self.doc_tabs.setVisible(self.doc_tabs.count() > 0)
+            self.side_panel.setVisible(self.act_side.isChecked())
+            self.setWindowState(self._pre_immersive_state)
+        self.viewer.setFocus()
 
     @staticmethod
     def _page_key(ref) -> tuple:

@@ -237,6 +237,15 @@ class InkToolBar(QObject):
         self.refresh()
         self.tool_changed.emit(tool)
 
+    def sync(self) -> None:
+        """同じ InkState を使う別の部品で変えた内容を、この部品の表示に反映する。"""
+        group = self.tool_buttons[NONE].group()
+        group.setExclusive(False)
+        for key, b in self.tool_buttons.items():
+            b.setChecked(key == self.state.tool)
+        group.setExclusive(True)
+        self.refresh()
+
     def set_layer_visible(self, on: bool) -> None:
         self.layer_btn.setChecked(on)
 
@@ -285,7 +294,7 @@ class InkToolBar(QObject):
     def _pick_custom(self) -> None:
         if not self.state.drawing:
             return
-        c = QColorDialog.getColor(self.state.color[self.state.tool], self, "色を選ぶ")
+        c = QColorDialog.getColor(self.state.color[self.state.tool], self.custom_btn.window(), "色を選ぶ")
         if c.isValid():
             self._set_color(c)
 

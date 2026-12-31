@@ -13,7 +13,7 @@ from pdftool.core.document import PdfDocument
 
 def _open_viewer(win, tmp_path: Path, pages: int = 3, spread: bool = False):
     win.open_pdf(make_blank_pdf(tmp_path / "手書き.pdf", pages=pages))
-    win.act_viewer.setChecked(True)
+    win._open_edit_viewer()            # ツール行のあるビューア（全画面は test_viewer_fullscreen.py）
     vw = win.viewer
     vw.set_spread(spread)
     vw.show()
