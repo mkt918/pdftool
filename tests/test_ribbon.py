@@ -22,7 +22,7 @@ def test_default_layout_uses_only_registered_commands(win: MainWindow):
 def test_ribbon_shows_tabs_and_buttons(win: MainWindow):
     assert win.ribbon.tab_titles() == ["ホーム", "ページ編集", "書き足し", "マイタブ"]
     assert {"open", "save", "rot_l", "select_none", "panel_export", "panel_compress", "panel_batch"} <= set(win.ribbon.button_ids(0))
-    assert win.ribbon.quick_ids() == ["save", "undo", "redo", "viewer"]
+    assert win.ribbon.quick_ids() == ["save", "undo", "redo", "viewer", "history"]
     assert "表示" not in win.ribbon.tab_titles()                 # 表示まわりは上の常時表示の行にある
 
 

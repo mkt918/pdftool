@@ -1,5 +1,7 @@
 """ビューアモード: 左のサムネイル一覧の代わりに、ページを大きく読むための表示。
 
+- 全画面（immersive）: ツール行を隠して画面いっぱいに 2 ページを隙間なく表示する。浮かぶのは右上の
+  「✕」（閉じる）と右下の鉛筆（ペン・色・太さの小窓）だけ。一覧のダブルクリックと「ビューア」はこの表示で開く
 - 「見開き」: 本のように 2 ページを並べる（「1ページずらす」で組み合わせを変えられる。オンだと 1 ページ目だけ右側に出る）
 - 「1ページ」: 1 ページずつ表示
 - ←/→、PageUp/PageDown、Home/End、＜ ＞ ボタンでめくる（拡大していないときはホイールでもめくれる）
@@ -21,11 +23,12 @@ from __future__ import annotations
 from collections import OrderedDict
 from typing import Callable, Sequence
 
-from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QKeyEvent, QMouseEvent, QPainter, QPen, QWheelEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -37,7 +40,8 @@ from PySide6.QtWidgets import (
 from pdftool.core.ink import Stroke, distance_to_stroke
 from pdftool.core.pageops import PageRef
 from pdftool.core.shapes import ImageBlob, Mark
-from pdftool.ui.ink_tools import ERASER, HOLD_MS, NONE, SHAPE, InkState, InkToolBar, paint_stroke
+from pdftool.ui.icons import icon_for
+from pdftool.ui.ink_tools import ERASER, HOLD_MS, MARKER, NONE, PEN, SHAPE, InkState, InkToolBar, paint_stroke
 from pdftool.ui.shape_tools import ShapeController, ShapeStyleBar
 from pdftool.ui.widgets import OverflowBar
 
@@ -48,6 +52,19 @@ HI_DPI = 300           # 拡大して見るときに描き直す解像度
 HI_ZOOM = 2.0          # この倍率以上で高解像度を使う
 HI_LIMIT = 4
 ZOOM_STEP = 1.25
+FLOAT_MARGIN = 14      # 全画面で浮かべるボタンと画面の端の間隔
+FLOAT_SIZE = 46
+
+# 全画面の表示は、アプリの配色（ダーク／ライト）に関係なく黒地にする
+IMMERSIVE_QSS = """
+QWidget#stage { background: #000000; }
+QPushButton#floatClose, QPushButton#floatPencil {
+    background: rgba(40, 42, 46, 190); color: #ffffff; border: 1px solid rgba(255, 255, 255, 70);
+    border-radius: 23px; font-size: 20px; padding: 0;
+}
+QPushButton#floatClose:hover, QPushButton#floatPencil:hover { background: rgba(75, 78, 86, 230); }
+QPushButton#floatPencil:checked { background: #2563eb; border-color: #93c5fd; }
+"""
 
 
 class _PageView(QWidget):
@@ -63,6 +80,7 @@ class _PageView(QWidget):
         super().__init__(parent)
         self._align = align
         self._ink = ink
+        self.immersive = False                          # 全画面: 余白と枠を付けず、端まで描く
         self.ref: PageRef | None = None
         self.strokes: list[Mark] = []                  # このページの書き込み（線と図形。置いた順）
         self.shapes: ShapeController | None = None
@@ -102,7 +120,8 @@ class _PageView(QWidget):
         """box（このビューの大きさだったら）の中でページ画像が占める範囲。"""
         if self._empty or self._image is None or self._image.isNull():
             return None
-        area = box.adjusted(6, 6, -6, -6)
+        pad = 0 if self.immersive else 6
+        area = box.adjusted(pad, pad, -pad, -pad)
         size = self._image.size().scaled(area.size(), Qt.AspectRatioMode.KeepAspectRatio)
         if self._align & Qt.AlignmentFlag.AlignRight:
             x = area.right() - size.width() + 1
@@ -139,7 +158,8 @@ class _PageView(QWidget):
             p.setClipping(False)
         p.setPen(QPen(QColor(205, 208, 214)))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRect(rect.adjusted(0, 0, -1, -1))
+        if not self.immersive:
+            p.drawRect(rect.adjusted(0, 0, -1, -1))
         if self._ink.visible and self.shapes:
             self.shapes.paint_selection(p, self, rect)
 
@@ -148,7 +168,14 @@ class _PageView(QWidget):
         if self.shapes:
             self.shapes.place_editor()
 
+    def _view_only(self) -> bool:
+        """全画面でペンを持っていないときは読むだけ（図形を誤って動かさない）。"""
+        return self.immersive and self._ink.tool == NONE
+
     def contextMenuEvent(self, e) -> None:
+        if self._view_only():
+            e.ignore()
+            return
         menu = self.shapes.build_menu(self, QPointF(e.pos())) if self.shapes and self._ink.tool == NONE else None
         if menu is None:
             e.ignore()
@@ -156,6 +183,9 @@ class _PageView(QWidget):
         menu.exec(e.globalPos())
 
     def mouseDoubleClickEvent(self, e: QMouseEvent) -> None:
+        if self._view_only():
+            e.ignore()
+            return
         if (self._ink.tool == NONE and e.button() == Qt.MouseButton.LeftButton and self.shapes
                 and self.shapes.double_click(self, e.position())):
             return
@@ -206,6 +236,9 @@ class _PageView(QWidget):
                 return
 
     def mousePressEvent(self, e: QMouseEvent) -> None:
+        if self._view_only():
+            e.ignore()
+            return
         tool = self._ink.tool
         if self.shapes and e.button() == Qt.MouseButton.LeftButton:
             if tool in (NONE, SHAPE):
@@ -228,6 +261,9 @@ class _PageView(QWidget):
         self.update()
 
     def mouseMoveEvent(self, e: QMouseEvent) -> None:
+        if self._view_only():
+            e.ignore()
+            return
         if self.shapes and self._ink.tool in (NONE, SHAPE):
             shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             if e.buttons() & Qt.MouseButton.LeftButton:
@@ -263,6 +299,9 @@ class _PageView(QWidget):
         self.update()
 
     def mouseReleaseEvent(self, e: QMouseEvent) -> None:
+        if self._view_only():
+            e.ignore()
+            return
         if self.shapes and self._ink.tool in (NONE, SHAPE) and e.button() == Qt.MouseButton.LeftButton:
             if not self.shapes.release(self, e.position(), bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)):
                 e.ignore()
@@ -298,6 +337,7 @@ class _Stage(QWidget):
         for v in (left, right):
             v.setParent(self)
         self._ink = ink
+        self.margin = self.MARGIN
         self._zoom = 1.0
         self._pan = QPointF(0.0, 0.0)
         self._drag: QPointF | None = None
@@ -310,7 +350,7 @@ class _Stage(QWidget):
 
     # -- 配置 -----------------------------------------------------------------
     def _area(self) -> QRect:
-        m = self.MARGIN
+        m = self.margin
         return self.rect().adjusted(m, m, -m, -m)
 
     def _base_rects(self) -> tuple[QRect | None, QRect]:
@@ -474,6 +514,7 @@ class ViewerWidget(QWidget):
     ink_edited = Signal()          # 利用者が書いた・消した（元に戻す履歴に積む合図。戻す・やり直し・差し替えでは出ない）
     ink_undone = Signal()          # ビューア自身の「1つ戻す」で取り消した
     save_ink_requested = Signal()
+    immersive_requested = Signal(bool)   # 全画面にする／やめる（窓の操作は MainWindow が行う）
 
     def __init__(self, request: RequestFn, parent: QWidget | None = None):
         super().__init__(parent)
@@ -490,6 +531,7 @@ class ViewerWidget(QWidget):
         self._history: list[tuple] = []                    # ("add"|"erase"|"clear", ref, ...) 1 つ戻す用
         self._redo: list[tuple] = []                       # 戻した操作（やり直し用。新しく書くと空になる）
         self.ink_dirty = False                             # 保存していない書き込みがある
+        self.immersive = False
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         lay = QVBoxLayout(self)
@@ -500,6 +542,9 @@ class ViewerWidget(QWidget):
         # ページ送りだけは常に見えるよう、その外の右端に置く。
         self.exit_btn = QPushButton("一覧に戻る")
         self.exit_btn.clicked.connect(self.exit_requested)
+        self.full_btn = QPushButton("全画面")
+        self.full_btn.setToolTip("画面いっぱいに表示します（F11）")
+        self.full_btn.clicked.connect(lambda: self.immersive_requested.emit(True))
         self.mode_combo = QComboBox()
         self.mode_combo.addItem("見開き", True)
         self.mode_combo.addItem("1ページ", False)
@@ -537,12 +582,12 @@ class ViewerWidget(QWidget):
         self.bar = OverflowBar()
         self.bar.setObjectName("viewerBar")
         self.bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        for w in (self.exit_btn, self.mode_combo, self.cover_check, self.zoom_out_btn, self.zoom_btn,
+        for w in (self.exit_btn, self.full_btn, self.mode_combo, self.cover_check, self.zoom_out_btn, self.zoom_btn,
                   self.zoom_in_btn):
             self.bar.add(w)
         self.ink_bar.populate(self.bar)
 
-        row = QWidget()
+        row = self.tool_row = QWidget()
         rl = QHBoxLayout(row)
         rl.setContentsMargins(10, 4, 10, 4)
         rl.setSpacing(8)
@@ -559,7 +604,7 @@ class ViewerWidget(QWidget):
         sl.addWidget(self.shape_bar.box)
         sl.addStretch(1)
         self.shape_row.setVisible(False)
-        self.shapes.changed.connect(lambda: self.shape_row.setVisible(self.shapes.active))
+        self.shapes.changed.connect(lambda: self.shape_row.setVisible(self.shapes.active and not self.immersive))
         lay.addWidget(self.shape_row)
 
         self.left = _PageView(Qt.AlignmentFlag.AlignRight, self._ink)
@@ -580,10 +625,92 @@ class ViewerWidget(QWidget):
         self.zoom_in_btn.clicked.connect(lambda: self.stage.zoom_by(ZOOM_STEP))
         self.zoom_out_btn.clicked.connect(lambda: self.stage.zoom_by(1 / ZOOM_STEP))
         self.zoom_btn.clicked.connect(self.stage.fit)
+        self._build_float()
         self._on_zoom_changed(1.0)
-        for w in (self.mode_combo, self.cover_check, self.prev_btn, self.next_btn, self.exit_btn,
+        for w in (self.mode_combo, self.cover_check, self.prev_btn, self.next_btn, self.exit_btn, self.full_btn,
                   self.zoom_in_btn, self.zoom_out_btn, self.zoom_btn):
             w.setFocusPolicy(Qt.FocusPolicy.NoFocus)    # 矢印キーを常にビューアで受ける
+
+    # -- 全画面 -------------------------------------------------------------------
+    def _build_float(self) -> None:
+        """全画面で浮かべる部品: 右上の✕、右下の鉛筆、鉛筆の上に出るペンの小窓。"""
+        self.close_float = QPushButton("✕", self)
+        self.close_float.setObjectName("floatClose")
+        self.close_float.setToolTip("ビューアを閉じる（Esc）")
+        self.close_float.clicked.connect(self.exit_requested)
+        self.pencil_float = QPushButton(self)
+        self.pencil_float.setObjectName("floatPencil")
+        self.pencil_float.setIcon(icon_for("ink"))
+        self.pencil_float.setIconSize(QSize(26, 26))
+        self.pencil_float.setCheckable(True)
+        self.pencil_float.setToolTip("書き込む（ペン・色・太さ）")
+        self.pencil_float.clicked.connect(lambda on: self.set_tool(PEN if on else NONE))
+
+        # 小窓の部品は、ツール行と同じ InkState を見るもう 1 組
+        self.float_ink = InkToolBar(self._ink, self)
+        self.float_ink.tool_changed.connect(self._on_tool_changed)
+        self.float_ink.visible_toggled.connect(self.ink_bar.set_layer_visible)
+        self.float_ink.undo_clicked.connect(self.undo_ink)
+        self.pen_panel = QFrame(self)
+        self.pen_panel.setObjectName("overflowPopup")          # 小窓の地と枠は「≫」のポップアップと同じ
+        pl = QHBoxLayout(self.pen_panel)
+        pl.setContentsMargins(10, 8, 10, 8)
+        pl.setSpacing(8)
+        self.float_ink.tool_buttons[NONE].hide()               # 閲覧に戻るのは鉛筆をもう一度押す
+        for w in (self.float_ink.tools_box, self.float_ink.color_box, self.float_ink.undo_btn):
+            pl.addWidget(w)
+        for w in (self.close_float, self.pencil_float):
+            w.setFixedSize(FLOAT_SIZE, FLOAT_SIZE)
+            w.setCursor(Qt.CursorShape.PointingHandCursor)
+            w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        for w in (self.close_float, self.pencil_float, self.pen_panel):
+            w.hide()
+
+    def set_immersive(self, on: bool) -> None:
+        """全画面の見た目に切り替える。切り替えるたびに閲覧（ペンを持たない状態）から始める。"""
+        if on == self.immersive:
+            return
+        self.finish_editing()
+        self.shapes.deselect()
+        self.immersive = on
+        self.set_tool(NONE)
+        for v in (self.left, self.right):
+            v.immersive = on
+        self.stage.margin = 0 if on else _Stage.MARGIN
+        self.setStyleSheet(IMMERSIVE_QSS if on else "")
+        self.tool_row.setVisible(not on)
+        self.shape_row.setVisible(False)
+        self.close_float.setVisible(on)
+        self.pencil_float.setVisible(on)
+        self._sync_float()
+        self.stage.fit()
+        self.stage.relayout()
+        self.update()
+
+    def _sync_float(self) -> None:
+        """鉛筆の押し込みと小窓の中身を、今のツールに合わせる。"""
+        tool = self._ink.tool
+        holding = tool in (PEN, MARKER, ERASER)
+        self.pencil_float.setChecked(holding)
+        self.float_ink.color_box.setVisible(tool in (PEN, MARKER))
+        self.pen_panel.setVisible(self.immersive and holding)
+        self._place_float()
+
+    def _place_float(self) -> None:
+        if not self.immersive:
+            return
+        m = FLOAT_MARGIN
+        self.close_float.move(self.width() - FLOAT_SIZE - m, m)
+        self.pencil_float.move(self.width() - FLOAT_SIZE - m, self.height() - FLOAT_SIZE - m)
+        self.pen_panel.adjustSize()
+        self.pen_panel.move(max(0, self.width() - self.pen_panel.width() - m),
+                            self.pencil_float.y() - self.pen_panel.height() - 8)
+        for w in (self.close_float, self.pen_panel, self.pencil_float):
+            w.raise_()
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self._place_float()
 
     # -- 拡大・移動 -------------------------------------------------------------
     @property
@@ -729,13 +856,17 @@ class ViewerWidget(QWidget):
         for v in (self.left, self.right):
             v.update_cursor()
         self.stage.refresh_cursor()
+        for bar in (self.ink_bar, self.float_ink):
+            bar.sync()
+        self._sync_float()
         self._refresh_ink_views()
 
     def _refresh_ink_views(self) -> None:
         for v in (self.left, self.right):
             v.set_page(v.ref, self._strokes.setdefault(v.ref, []) if v.ref is not None else [])
         here = sum(len(v.strokes) for v in (self.left, self.right) if v.isVisible())
-        self.ink_bar.set_counts(here, self.ink_count())
+        for bar in (self.ink_bar, self.float_ink):
+            bar.set_counts(here, self.ink_count())
 
     def _changed(self) -> None:
         self.ink_dirty = True
@@ -913,7 +1044,7 @@ class ViewerWidget(QWidget):
         ctrl = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
         shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         if ctrl and k == Qt.Key.Key_V:
-            if not self.shapes.can_paste():
+            if self.immersive or not self.shapes.can_paste():
                 return False
             if run:
                 self.shapes.paste()
@@ -941,6 +1072,9 @@ class ViewerWidget(QWidget):
             return
         k = e.key()
         zoomed = self.stage.zoom > 1.0
+        if k == Qt.Key.Key_F11:
+            self.immersive_requested.emit(not self.immersive)
+            return
         if k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
             self.stage.zoom_by(ZOOM_STEP)
         elif k in (Qt.Key.Key_Minus, Qt.Key.Key_Underscore):
@@ -1075,7 +1209,8 @@ class ViewerWidget(QWidget):
         self.stage.relayout()                  # 左側の出し入れ・画像の大きさで、移動できる範囲が変わる
         self.shapes.pages_loaded()
         here = sum(len(v.strokes) for v in (self.left, self.right) if v.isVisible())
-        self.ink_bar.set_counts(here, self.ink_count())
+        for bar in (self.ink_bar, self.float_ink):
+            bar.set_counts(here, self.ink_count())
 
 
 _PAN_KEYS = {

@@ -664,7 +664,7 @@ def test_viewer_spread_and_single_modes(win: MainWindow, tmp_path: Path):
     win.open_pdf(make_image_pdf(tmp_path / "a.pdf", pages=5))
     win.show()
     QApplication.processEvents()
-    win.act_viewer.setChecked(True)
+    win._open_edit_viewer()
     vw = win.viewer
     assert win.left_stack.currentWidget() is vw and win.tabs.isVisible()      # 右カラムは残る
     assert vw.spread and vw.visible_rows() == [0]                             # 表紙は単独

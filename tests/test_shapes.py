@@ -108,7 +108,7 @@ def test_box_is_normalized_but_line_keeps_direction():
 # ---------------------------------------------------------------------------
 def _open(win, tmp_path: Path, pages: int = 3):
     win.open_pdf(make_blank_pdf(tmp_path / "図形.pdf", pages=pages))
-    win.act_viewer.setChecked(True)
+    win._open_edit_viewer()
     vw = win.viewer
     vw.set_spread(False)
     win.resize(1200, 800)

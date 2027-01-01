@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -63,6 +64,9 @@ from pdftool.ui.ribbon import (
 from pdftool.ui.ribbon_editor import RibbonEditorDialog
 from pdftool.ui.update_dialog import UpdateDialog
 from pdftool.ui.drop_dialog import DropChoice, DropChoiceDialog
+from pdftool.ui.history_drawer import HistoryDrawer
+from pdftool.ui.empty_state import EmptyState
+from pdftool.ui.toast import Toast
 from pdftool.ui.panels.base import PanelBase
 from pdftool.ui.preview_dialog import PagePreviewDialog
 from pdftool.ui.panels.batch_panel import BatchPanel
@@ -74,13 +78,17 @@ from pdftool.ui.panels.pageops_panel import PageOpsPanel
 from pdftool.ui.session import DocumentSession
 from pdftool.ui.viewer import ViewerWidget
 from pdftool.ui.thumbnail_view import THUMB_SIZES, ThumbnailModel, ThumbnailView
-from pdftool.utils import updater
+from pdftool.utils import recent, tempfiles, updater
 from pdftool.utils.gs_locator import find_ghostscript, ghostscript_version
 from pdftool.utils.worker import ThumbnailWorker, Worker, pil_to_qimage
 from pdftool.ui import theme
 from pdftool.ui.icons import icon_for
 
 APP_TITLE = f"Relier v{__version__}"      # 上部のタイトルバーに版番号を常に出す
+
+
+GEOMETRY_KEY = "window_geometry"
+SESSION_KEY = "last_session"
 
 
 def _render_ref_image(ref, password: str | None, dpi: int = 110) -> QImage:
@@ -141,6 +149,7 @@ class MainWindow(QMainWindow):
         self.viewer.row_changed.connect(self._on_viewer_rows)
         self.viewer.exit_requested.connect(lambda: self.act_viewer.setChecked(False))
         self.viewer.save_ink_requested.connect(self._save_ink)
+        self.viewer.immersive_requested.connect(self._set_immersive)
         self.viewer.ink_changed.connect(lambda: [p.on_ink_changed() for p in self.panels])
         self.viewer.ink_edited.connect(lambda: self._record_edit("ink"))
         self.viewer.ink_undone.connect(self._on_viewer_ink_undone)
@@ -204,10 +213,19 @@ class MainWindow(QMainWindow):
 
         self._build_toolbar()
         self._build_statusbar()
+        # 開いたファイルの履歴（左から出るドロワー）。ウィンドウ全体に重ねるので最後に作る
+        self.history_drawer = HistoryDrawer(self)
+        self.history_drawer.file_chosen.connect(self.open_recent)
+        # 何も開いていないときの案内（ページ一覧に重ねる）と、下に数秒出す知らせ
+        self.empty_state = EmptyState(self.view.viewport())
+        self.empty_state.open_requested.connect(self.open_dialog)
+        self.empty_state.file_chosen.connect(self.open_recent)
+        self.toast = Toast(self)
         self._workers: list[Worker] = []   # 実行中ワーカーの参照保持（GC 防止）
         self._bg_workers: list[Worker] = []   # ビューアの先読み描画（終了確認の対象外）
         self._closing = False
         self._saving = False                 # ツールバーの「保存」を書き出している間
+        self._restoring = False              # 前回のタブを開き直している間
         self._on_document_changed()
         self._on_tab_changed(self.tabs.currentIndex())
         self._fetch_gs_version()
@@ -324,7 +342,7 @@ class MainWindow(QMainWindow):
                closer=lambda: finish.im_box.setChecked(False), needs_doc=True)
         act("redact", "墨消し…", lambda: (self._open_section("redact", "墨消し"), finish._edit_redactions()), None,
             "黒塗りする範囲を指定する", needs_doc=True)
-        toggle("ink", "書き込み", lambda: (self._open_section("ink", "書き込み"), self.act_viewer.setChecked(True)),
+        toggle("ink", "書き込み", lambda: (self._open_section("ink", "書き込み"), self._open_edit_viewer()),
                "ビューアでペン・蛍光ペンを使う／やめる", needs_doc=True)
         act("finish_preview", "プレビュー", lambda: (self._open_section("finish_all", "書き足して保存"), finish._preview()),
             None, "仕上がりを確認する（ファイルは作りません）", needs_doc=True)
@@ -355,6 +373,7 @@ class MainWindow(QMainWindow):
         self.act_viewer.setToolTip(self.act_viewer.statusTip())
         self.act_viewer.toggled.connect(self._set_viewer_mode)
         self.commands.add_action("viewer", self.act_viewer)
+        self.act_history = act("history", "履歴", self.show_history, "Ctrl+H", "開いたファイルの履歴を出す（Ctrl+H）")
         # 右端のパネルの開閉状態。ボタンは置かず、リボンの各項目とパネルの ✕（Ctrl+B）で開け閉めする
         self.act_side = QAction("パネルの表示", self)
         self.act_side.setCheckable(True)
@@ -467,7 +486,7 @@ class MainWindow(QMainWindow):
     # 図形・文字・画像の挿入
     # ------------------------------------------------------------------
     def _start_insert(self, kind: str) -> None:
-        self.act_viewer.setChecked(True)
+        self._open_edit_viewer()
         if self.act_viewer.isChecked():
             self.viewer.start_place(kind)
             self.viewer.setFocus()
@@ -486,7 +505,7 @@ class MainWindow(QMainWindow):
         def loaded(blob) -> None:
             if self.sessions_current is not session:       # 読み込み中にタブを替えた
                 return
-            self.act_viewer.setChecked(True)
+            self._open_edit_viewer()
             self.viewer.insert_image(blob)
             self.viewer.setFocus()
 
@@ -528,7 +547,7 @@ class MainWindow(QMainWindow):
             a.blockSignals(False)
 
     def _on_side_toggled(self, shown: bool) -> None:
-        self.side_panel.setVisible(shown)
+        self.side_panel.setVisible(shown and not self.viewer.immersive)     # 全画面中は出さない（戻るときに出る）
         if not shown:
             self._open_cmd = None
         self._sync_toggles()
@@ -546,6 +565,9 @@ class MainWindow(QMainWindow):
         self.btn_update.clicked.connect(self._start_update)
         self._update_info: updater.UpdateInfo | None = None
         self._viewer_start: int | None = None     # ダブルクリックで開くときのページ（None なら選択の先頭）
+        self._viewer_edit = False                  # True: 全画面にせず、ツール行のあるビューアを開く（挿入・書き込みの入口）
+        self._pre_immersive_state = Qt.WindowState.WindowNoState
+        self._pre_immersive_hidden: list[QWidget] = []
         self._checks_before_viewer: set | None = None   # ビューアを開く前の、画像書き出し用のチェック
         sb.addPermanentWidget(self.btn_update)
         sb.addPermanentWidget(self.lbl_gs)
@@ -684,6 +706,7 @@ class MainWindow(QMainWindow):
             self.lbl_doc.setText("PDF を開いてください（ドラッグ&ドロップ可）")
             self.setWindowTitle(APP_TITLE)
         self._refresh_tab_titles()
+        self._sync_empty_state(has)
         if self.left_stack.currentWidget() is self.viewer:
             if has:
                 self.viewer.set_refs(list(pl.pages))
@@ -692,13 +715,26 @@ class MainWindow(QMainWindow):
         for p in self.panels:
             p.on_document_changed()
 
+    def _sync_empty_state(self, has: bool) -> None:
+        empty = getattr(self, "empty_state", None)
+        if empty is None:                  # 構築の途中
+            return
+        if not has:
+            empty.set_recent([p for p, _ in self.recent_files()])
+        empty.setVisible(not has)
+
     # ------------------------------------------------------------------
     # 元に戻す／やり直し（ページ編集・書き込み・墨消しの範囲指定を、した順に 1 本の履歴で戻す）
     # ------------------------------------------------------------------
     _KIND_LABEL = {"pages": "ページの編集", "ink": "書き込み", "marks": "墨消しの範囲指定"}
 
+    def _dismiss_undo_toast(self) -> None:
+        if getattr(self, "toast", None) is not None and self.toast.tag == "undo":
+            self.toast.dismiss()
+
     def _record_edit(self, kind: str) -> None:
         """利用者の編集を履歴に積む（新しい編集をしたら、やり直しの分は消える）。"""
+        self._dismiss_undo_toast()
         s = self.sessions_current
         if s is None:
             return
@@ -734,6 +770,7 @@ class MainWindow(QMainWindow):
 
     def undo(self) -> bool:
         """直前の編集を 1 つ戻す。何を戻したかはステータスバーに出す。"""
+        self._dismiss_undo_toast()
         s = self.sessions_current
         if s is None:
             return False
@@ -751,6 +788,7 @@ class MainWindow(QMainWindow):
         return done
 
     def redo(self) -> bool:
+        self._dismiss_undo_toast()
         s = self.sessions_current
         if s is None:
             return False
@@ -851,6 +889,7 @@ class MainWindow(QMainWindow):
         """session を画面に出す（None なら何も開いていない状態）。"""
         if session is self.sessions_current and session is not None:
             return
+        self._dismiss_undo_toast()
         self._stash_current()
         self.sessions_current = session
         if session is None:
@@ -944,6 +983,106 @@ class MainWindow(QMainWindow):
         if n > 1:
             self.doc_tabs.setCurrentIndex((self.doc_tabs.currentIndex() + step) % n)
 
+    # ------------------------------------------------------------------
+    # 開いたファイルの履歴
+    # ------------------------------------------------------------------
+    def recent_files(self) -> list[tuple[Path, str]]:
+        return recent.loads(self.settings.value(recent.KEY, ""))
+
+    def _remember_file(self, path: Path) -> None:
+        """開けたファイルを履歴の先頭へ。画像から作った一時 PDF は、元の画像の名前で残す。"""
+        entries = recent.add(self.recent_files(), tempfiles.origin_of(path))
+        self.settings.setValue(recent.KEY, recent.dumps(entries))
+
+    def show_history(self) -> None:
+        if self.viewer.immersive:              # 全画面表示中は、画面に何も重ねない
+            return
+        self.history_drawer.open_drawer(self.recent_files())
+
+    def open_recent(self, path: Path) -> None:
+        """履歴から開く。そのファイルだけのタブがあれば切り替え、なければ新しいタブで開く。"""
+        key = os.path.normcase(os.path.abspath(path))
+        for i, s in enumerate(self.sessions):
+            sources = [os.path.normcase(os.path.abspath(tempfiles.origin_of(p))) for p in s.page_list.sources]
+            if sources == [key]:
+                self.doc_tabs.setCurrentIndex(i)
+                self._remember_file(path)
+                return
+        self.open_files([path])
+
+    # ------------------------------------------------------------------
+    # 続きから再開（窓の大きさと位置、開いていたタブ）
+    # ------------------------------------------------------------------
+    def save_state(self) -> None:
+        """終了時の状態を覚える。複数のファイルを結合したタブは、元の 1 ファイルに戻せないので覚えない。"""
+        files, active = [], 0
+        for s in self.sessions:
+            sources = {tempfiles.origin_of(p) for p in s.page_list.sources}
+            if s.saved_path is not None and s.saved_path.is_file():
+                path = s.saved_path                  # 別名で保存したなら、できたほうを次に開く
+            elif len(sources) == 1:
+                path = sources.pop()
+            else:
+                continue
+            if s is self.sessions_current:
+                active = len(files)
+            files.append(str(Path(path).absolute()))
+        if not getattr(self.viewer, "immersive", False):     # 全画面表示中に閉じたら、その前の大きさを残す
+            self.settings.setValue(GEOMETRY_KEY, self.saveGeometry())
+        if self._restoring:          # 開き直している途中で閉じた: 前回の記録を残す
+            return
+        self.settings.setValue(SESSION_KEY, json.dumps({"files": files, "active": active}, ensure_ascii=False))
+
+    def restore_window(self) -> None:
+        geometry = self.settings.value(GEOMETRY_KEY)
+        if geometry:
+            self.restoreGeometry(geometry)
+            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowFullScreen)
+
+    def restore_tabs(self, extra: list | None = None) -> None:
+        """前回のタブを開き直し、続けて extra（起動引数のファイル）を開く。
+
+        無くなった・開けない・パスワード付きのファイルは飛ばす（起動のたびにダイアログを出さない）。
+        """
+        try:
+            data = json.loads(str(self.settings.value(SESSION_KEY, "") or "{}"))
+            saved = [Path(p) for p in data.get("files", [])]
+            active = int(data.get("active", 0))
+        except (ValueError, TypeError, AttributeError):
+            saved, active = [], 0
+        extra = [Path(p) for p in (extra or [])]
+        wanted = saved[active] if 0 <= active < len(saved) else None
+        keys = {os.path.normcase(os.path.abspath(p)) for p in extra}
+        previous = [p for p in saved if p.is_file() and os.path.normcase(os.path.abspath(p)) not in keys]
+
+        def finish(converted: list) -> None:
+            self._restoring = False
+            current = None
+            for original, path in zip(previous, converted):
+                try:
+                    pl = PageList.from_pdf(path, None)
+                except PdfError:
+                    continue
+                session = self._add_session(pl)
+                if original == wanted:
+                    current = session
+            if extra:
+                self.open_files(extra)
+            elif current is not None:
+                self.doc_tabs.setCurrentIndex(self._tab_index_of(current))
+
+        images = [p for p in previous if is_image(p)]
+        if not images:
+            finish(previous)
+            return
+
+        def failed(*_) -> None:                    # 画像が壊れていた: PDF だけでも戻す
+            previous[:] = [p for p in previous if not is_image(p)]
+            finish(previous)
+
+        self._restoring = True
+        self.run_worker(convert_images, previous, on_finished=finish, on_error=failed, background=True)
+
     def open_pdf(self, path: Path | str) -> bool:
         """表示中のタブの文書を path に置き換える（未保存なら確認）。何も開いていなければ新しいタブで開く。"""
         path = Path(path)
@@ -955,6 +1094,7 @@ class MainWindow(QMainWindow):
             return False
         if password:
             self.model.set_password(path, password)
+        self._remember_file(path)
         if self.sessions_current is None:
             self._add_session(pl)
             return True
@@ -973,6 +1113,7 @@ class MainWindow(QMainWindow):
             return False
         if password:
             self.model.set_password(path, password)
+        self._remember_file(path)
         self._add_session(pl)
         return True
 
@@ -981,6 +1122,8 @@ class MainWindow(QMainWindow):
         if self.page_list is None:
             return self.open_pdf(path)
         n, password = self._load_with_password(lambda pw: self.model.append_pdf(path, pw), path)
+        if n is not None:
+            self._remember_file(path)
         return n is not None
 
     def insert_pdfs(self, paths: list[Path], at: int) -> int:
@@ -996,6 +1139,7 @@ class MainWindow(QMainWindow):
             n, _pw = self._load_with_password(lambda pw, p=path, a=at: self.model.insert_pdf(p, a, pw), path)
             if n is None:
                 break
+            self._remember_file(path)
             at += n
         total = at - start
         if total:
@@ -1075,6 +1219,13 @@ class MainWindow(QMainWindow):
         n = len(self.page_list) if self.page_list is not None else 0
         self._on_files_dropped(files, n, False)
 
+    def notify_saved(self, out: Path) -> None:
+        """保存できたことを知らせ、できたファイルやフォルダをすぐ開けるようにする。"""
+        self.toast.show_message(f"保存しました: {out.name}", [
+            ("開く", lambda: self.open_recent(out)),
+            ("フォルダを開く", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(out.parent)))),
+        ])
+
     def save_dialog(self) -> None:
         pl = self.page_list
         if not pl or self._saving:
@@ -1090,6 +1241,8 @@ class MainWindow(QMainWindow):
         if not f:
             return
 
+        session = self.sessions_current
+
         def end() -> None:
             self._saving = False
             self._on_document_changed()
@@ -1102,6 +1255,9 @@ class MainWindow(QMainWindow):
                 self.viewer.mark_ink_saved()
             note = "。書き込みを PDF に焼き込みました" if by_index else ""
             self.statusBar().showMessage(f"保存しました: {out.name}（{format_size(out.stat().st_size)}）{note}", 8000)
+            if session is not None:
+                session.saved_path = out
+            self.notify_saved(out)
 
         def failed(message: str, e: object) -> None:
             end()
@@ -1208,6 +1364,8 @@ class MainWindow(QMainWindow):
             self.model.remove_pages(rows)
         except ValueError as e:
             self.show_error(str(e))
+            return
+        self.toast.show_message(f"{len(rows)} ページを削除しました", [("元に戻す", self.undo)], tag="undo")
 
     def _show_context_menu(self, global_pos) -> None:
         self._build_context_menu().exec(global_pos)
@@ -1281,8 +1439,10 @@ class MainWindow(QMainWindow):
             start = self._viewer_start if self._viewer_start is not None else (rows[0] if rows else 0)
             self.viewer.set_refs(list(pl.pages), start)
             self.left_stack.setCurrentWidget(self.viewer)
+            self._set_immersive(not self._viewer_edit)
             self.viewer.setFocus()
         else:
+            self._set_immersive(False)
             rows = self.view.selected_rows()
             self.left_stack.setCurrentWidget(self.view)
             keys, self._checks_before_viewer = self._checks_before_viewer, None
@@ -1291,6 +1451,37 @@ class MainWindow(QMainWindow):
             if rows:
                 self.view.scrollTo(self.model.index(rows[0]))
             self.view.setFocus()
+
+    def _open_edit_viewer(self) -> None:
+        """挿入・書き込みの入口: 全画面ではなく、ツール行のあるビューアにする。"""
+        if self.act_viewer.isChecked():
+            self._set_immersive(False)
+            return
+        self._viewer_edit = True
+        self.act_viewer.setChecked(True)
+        self._viewer_edit = False
+
+    def _set_immersive(self, on: bool) -> None:
+        """ビューアの全画面: リボン・文書タブ・右パネル・ステータスバーを隠して、窓を画面いっぱいにする。"""
+        if on == self.viewer.immersive:
+            return
+        self.viewer.set_immersive(on)
+        if on:
+            self._pre_immersive_state = self.windowState()
+            parts = (self.ribbon, self.statusBar(), self.doc_tabs, self.side_panel)
+            self._pre_immersive_hidden = [w for w in parts if not w.isHidden()]
+            for w in self._pre_immersive_hidden:
+                w.hide()
+            self.showFullScreen()
+        else:
+            for w in self._pre_immersive_hidden:
+                if w is not self.side_panel and w is not self.doc_tabs:
+                    w.show()
+            self._pre_immersive_hidden = []
+            self.doc_tabs.setVisible(self.doc_tabs.count() > 0)
+            self.side_panel.setVisible(self.act_side.isChecked())
+            self.setWindowState(self._pre_immersive_state)
+        self.viewer.setFocus()
 
     @staticmethod
     def _page_key(ref) -> tuple:
@@ -1408,6 +1599,7 @@ class MainWindow(QMainWindow):
         # サムネイル以外（余白・タブ等）へのドロップ。開いていれば選ばせる（挿入位置は「該当場所」なし）
         e.setDropAction(Qt.DropAction.CopyAction)     # Move を返すと元ファイルが消される
         e.accept()
+        self.history_drawer.close_drawer()
         self._on_drop_event(paths, None)
 
     def showEvent(self, e) -> None:
@@ -1416,6 +1608,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e: QCloseEvent) -> None:
         if getattr(self, "_force_quit", False):      # 更新による再起動（確認は済み）
+            self.save_state()
             self._shutdown_threads()
             e.accept()
             return
@@ -1429,6 +1622,7 @@ class MainWindow(QMainWindow):
                 return
             for w in list(self._workers):
                 w.cancel()
+        self.save_state()
         self._shutdown_threads()
         super().closeEvent(e)
 
