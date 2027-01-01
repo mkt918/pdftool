@@ -87,3 +87,9 @@ def test_insert_opens_viewer_with_tools(win, tmp_path: Path):
     assert win.act_viewer.isChecked() and not win.viewer.immersive and not win.viewer.tool_row.isHidden()
     win.viewer.full_btn.click()
     assert win.viewer.immersive and win.ribbon.isHidden()
+
+
+def test_history_drawer_stays_closed_in_fullscreen(win, tmp_path: Path):
+    _open_viewer(win, tmp_path)
+    win.show_history()
+    assert not win.history_drawer.is_open

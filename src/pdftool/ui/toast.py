@@ -74,7 +74,7 @@ class Toast(QWidget):
         self._lay.activate()
         self.adjustSize()
         bar = window.statusBar() if hasattr(window, "statusBar") else None
-        bottom = bar.geometry().top() if bar is not None else window.height()
+        bottom = bar.geometry().top() if bar is not None and not bar.isHidden() else window.height()
         self.move(max(0, (window.width() - self.width()) // 2), bottom - self.height() - MARGIN)
 
     def eventFilter(self, obj, e) -> bool:

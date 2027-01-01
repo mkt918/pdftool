@@ -38,7 +38,7 @@ def _shown(win) -> bool:
 
 def test_drawer_lists_newest_first_and_switches_to_open_tab(win, tmp_path: Path):
     a, b = _open_two(win, tmp_path)
-    win.act_viewer.setChecked(True)
+    win._open_edit_viewer()                                      # リボンが出ている方のビューア
     quick = win.ribbon.quick_ids()
     assert quick[quick.index("viewer") + 1] == "history"         # リボンの「ビューア」の右
     win.act_history.trigger()

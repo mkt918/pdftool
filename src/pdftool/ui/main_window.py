@@ -995,6 +995,8 @@ class MainWindow(QMainWindow):
         self.settings.setValue(recent.KEY, recent.dumps(entries))
 
     def show_history(self) -> None:
+        if self.viewer.immersive:              # 全画面表示中は、画面に何も重ねない
+            return
         self.history_drawer.open_drawer(self.recent_files())
 
     def open_recent(self, path: Path) -> None:
