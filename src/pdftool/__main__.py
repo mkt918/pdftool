@@ -101,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     if _cancel_requested():
         win.close()
         return 0
+    win.restore_window()         # 前回の大きさと位置
     _splash_progress(100)
     paint_titlebar(win)          # 表示する前に塗って、白いタイトルバーが一瞬出ないようにする
     win.show()
@@ -111,8 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     if updater.is_frozen():      # exe 版だけ、起動時に最新版を確認する
         win.check_for_update()
     files = [Path(a) for a in argv if a.lower().endswith(".pdf") or is_image(a)]
-    if files:
-        win.open_files(files)
+    win.restore_tabs(files)      # 前回のタブを開き直してから、指定されたファイルを開く
     return app.exec()
 
 

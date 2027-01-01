@@ -941,3 +941,22 @@ draw_marks(writer, page, marks)
 - `MainWindow.options_btn`（右上の歯車）/ `set_theme_mode(mode)`。`thumb_size`・`tab_position`・`ribbon_customize` は
   オプションへ移した（命令は残り、「リボンの編集」で並べ直せる）。
 - 「パネルを表示／隠す」ボタンと命令 `side` は廃止。`MainWindow.act_side` は開閉状態（Ctrl+B・パネルの ✕）として残る。
+
+---
+
+## 開いたファイルの履歴
+
+- `utils/recent.py`: `add(entries, path, when=None)` / `dumps` / `loads`。設定キーは `recent_files`、50 件まで。
+- `ui/history_drawer.py`: `HistoryDrawer(window)` — `open_drawer(entries)` / `close_drawer()` / `is_open` / `file_chosen(Path)`。
+- `MainWindow.show_history()` / `open_recent(path)`。リボンの命令は `history`（Ctrl+H）。
+
+---
+
+## 空の状態・続きから再開・知らせ・圧縮の比較
+
+- `ui/empty_state.py`: `EmptyState(host)` — `set_recent(paths)` / `open_requested` / `file_chosen(Path)`。
+- `ui/toast.py`: `Toast(window)` — `show_message(text, actions=[(ラベル, 関数)], tag="")` / `dismiss()`。
+  `MainWindow.notify_saved(path)` は保存の知らせ。`tag="undo"` は次の編集・タブ切り替えで消える。
+- `MainWindow.save_state()`（終了時に呼ぶ）/ `restore_window()` / `restore_tabs(extra)`（`__main__` が起動時に呼ぶ）。
+  設定キーは `window_geometry` と `last_session`。`DocumentSession.saved_path` を足した。
+- `ui/compare_dialog.py`: `CompareDialog(count, request, before_note, after_note, parent)` / `CompareView`。

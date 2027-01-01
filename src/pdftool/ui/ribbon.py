@@ -30,15 +30,16 @@ SETTINGS_KEY = "ribbon_layout_v2"      # v1（表示タブのある旧配置）�
 SEPARATOR = "|"                        # 並びの中の縦線（命令ではない）
 COLLAPSED_KEY = "ribbon_collapsed"
 REVISION_KEY = "ribbon_layout_rev"     # 保存済みの並びに反映した初期配置の版
-REVISION = 4                           # 3: 書き出しの 3 つをホームへ移し、書き足しに「挿入」を追加
+REVISION = 5                           # 3: 書き出しの 3 つをホームへ移し、書き足しに「挿入」を追加
                                        # 4: 設定の 3 つを右上のオプションへ移し、パネル表示ボタンを廃止
+                                       # 5: ビューアの右に「履歴」を追加
 _REMOVED_FROM_QUICK = ("thumb_size", "tab_position", "ribbon_customize", "side")   # side はボタンを廃止
 _MOVED_TO_HOME = ("panel_export", "panel_compress", "panel_batch")
 _INSERT_ITEMS = ("ins_text", "ins_shape", "ins_image")
 
 DEFAULT_LAYOUT: dict = {
     # 1 行目は常に見える（どのタブを開いていても）。表示まわりの操作もここに置く
-    "quick": ["save", "undo", "redo", "|", "viewer"],
+    "quick": ["save", "undo", "redo", "|", "viewer", "history"],
     "tabs": [
         {"title": "ホーム", "groups": [
             {"title": "ファイル", "items": ["open", "append", "save", "close_tab"]},
@@ -99,6 +100,12 @@ def upgrade_layout(layout: dict, rev: int = 0) -> dict:
         while quick and quick[-1] == SEPARATOR:
             quick.pop()
         layout["quick"] = quick
+    if rev < 5:
+        quick = layout.get("quick", [])
+        used = {i for t in layout["tabs"] for g in t["groups"] for i in g["items"]}
+        if "history" not in quick and "history" not in used:
+            at = quick.index("viewer") + 1 if "viewer" in quick else len(quick)
+            layout["quick"] = [*quick[:at], "history", *quick[at:]]
     if rev >= 3:
         return layout
     tabs = {t["title"]: t for t in layout["tabs"]}

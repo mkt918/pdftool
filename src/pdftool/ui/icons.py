@@ -82,6 +82,7 @@ ICONS: dict[str, str] = {
     "panel_batch": (f'<path d="M3 9a2 2 0 0 1 2-2h7l3 3h12a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" stroke="{INK}"/>'
                     f'<path d="M10 16h12M10 21h12" stroke="{VIOLET}"/>'),
     "viewer": f'<rect x="4" y="5" width="24" height="18" rx="2" stroke="{CYAN}"/><path d="M12 27h8M16 23v4" stroke="{CYAN}"/><path d="M12 14l3 3 5-6" stroke="{CYAN}" opacity=".0"/><circle cx="16" cy="14" r="4" stroke="{CYAN}"/>',
+    "history": f'<circle cx="16" cy="16" r="11" stroke="{INK}"/><path d="M16 9v7l5 3" stroke="{BLUE}"/>',
     "ribbon_collapse": f'<rect x="4" y="5" width="24" height="7" rx="1" stroke="{INK}"/><path d="M11 22l5-5 5 5" stroke="{BLUE}"/>',
     "options": (f'<circle cx="16" cy="16" r="4" stroke="{INK}"/><path d="M13.5 4h5l.8 3.6 2.4 1.4 3.5-1.1 2.5 4.3'
                 f'-2.7 2.5v2.6l2.7 2.5-2.5 4.3-3.5-1.1-2.4 1.4-.8 3.6h-5l-.8-3.6-2.4-1.4-3.5 1.1-2.5-4.3 2.7-2.5'
